@@ -296,7 +296,7 @@ export async function listOrders(options: {
 }
 
 /**
- * Résout une commande par référence COURTE (8 premiers caractères de l'id).
+ * Résolve une commande par référence COURTE (8 premiers caractères de l'id).
  * Utilisée quand un humain tape « VALIDER 1a2b3c4d » ou « LIVRÉ 1a2b3c4d »
  * (une référence complète de 25 caractères est impraticable sur WhatsApp).
  *
