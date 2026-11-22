@@ -21,6 +21,7 @@ import { deliveryModule } from '../src/modules/delivery/delivery.module';
 import { isRegisteredLivreur } from '../src/modules/delivery/delivery.service';
 import * as guidedOnboarding from '../src/modules/onboarding/guided.onboarding';
 import { EscalationReason } from '../src/modules/agents/agent.types';
+import { handleOptOutKeyword } from '../src/shared/meta.compliance';
 
 jest.mock('../src/config/env', () => ({
   config: {
@@ -119,6 +120,9 @@ jest.mock('../src/modules/delivery/delivery.module', () => ({
 jest.mock('../src/modules/delivery/delivery.service', () => ({
   isRegisteredLivreur: jest.fn(),
 }));
+jest.mock('../src/shared/meta.compliance', () => ({
+  handleOptOutKeyword: jest.fn().mockResolvedValue(false),
+}));
 jest.mock('../src/modules/onboarding/guided.onboarding', () => ({
   handle: jest.fn(),
   isOnboardingState: jest.fn().mockReturnValue(false),
@@ -133,6 +137,7 @@ const shopOpen = isShopOpen as jest.MockedFn<typeof isShopOpen>;
 const gui = guidedOnboarding as jest.Mocked<typeof guidedOnboarding>;
 const dlv = deliveryModule as jest.Mocked<typeof deliveryModule>;
 const isLivreurSvc = isRegisteredLivreur as jest.MockedFn<typeof isRegisteredLivreur>;
+const optOut = handleOptOutKeyword as jest.MockedFn<typeof handleOptOutKeyword>;
 
 // Instances factices injectées par le constructeur (aucun module réel construit)
 const catalog = { handle: jest.fn().mockResolvedValue(undefined) };
@@ -195,18 +200,44 @@ describe('ConversationRouter', () => {
     dlv.handleCustomerDeliveryFeedback.mockResolvedValue(false);
     isLivreurSvc.mockResolvedValue(false);
     gui.isOnboardingState.mockReturnValue(false);
+    optOut.mockResolvedValue(false);
   });
 
   // -------------------------------------------------------------------------
   // État IDLE — détection d'intention
   // -------------------------------------------------------------------------
 
-  it('aiguille « Catalogue ? » (normalisé) vers le module catalogue', async () => {
+  it('aiguille « Catalogue ? » vers le module catalogue (texte brut transmis)', async () => {
     await expect(router.route(PHONE, '  Catalogue ? ', 'text')).resolves.toBeUndefined();
     expect(sm.setState).toHaveBeenCalledWith(PHONE, ConversationStateEnum.BROWSING_CATALOG);
     expect(sm.resetUnknownCount).toHaveBeenCalledWith(PHONE);
-    expect(catalog.handle).toHaveBeenCalledWith(PHONE, 'catalogue ');
+    expect(catalog.handle).toHaveBeenCalledWith(PHONE, '  Catalogue ? ');
     expect(sender.sendText).not.toHaveBeenCalled();
+  });
+
+  it('« Catalogue » accentué/majuscules (« CATALOGUÉ ») → intention catalogue', async () => {
+    await router.route(PHONE, 'CATALOGUÉ', 'text');
+    expect(catalog.handle).toHaveBeenCalledWith(PHONE, 'CATALOGUÉ');
+  });
+
+  it('« annuler » à l’état IDLE → rien à annuler, retour accueil (pas de recherche catalogue)', async () => {
+    await router.route(PHONE, 'Annuler', 'text');
+    expect(sm.setState).toHaveBeenCalledWith(PHONE, ConversationStateEnum.IDLE);
+    expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('Aucune commande en cours'));
+    expect(catalog.handle).not.toHaveBeenCalled();
+  });
+
+  it('« annuler » en ORDERING → délégué au module commandes (il gère l’annulation)', async () => {
+    sm.getSession.mockResolvedValue(makeSession({ state: ConversationStateEnum.ORDERING, orderFlow: 'CART_REVIEW' }));
+    await router.route(PHONE, 'annuler', 'text');
+    expect(order.handle).toHaveBeenCalledWith(PHONE, 'annuler', expect.anything());
+  });
+
+  it('état inconnu en session → retour IDLE + menu (pas de crash)', async () => {
+    sm.getSession.mockResolvedValue(makeSession({ state: 'ETAT_FANTOME' as ConversationStateEnum }));
+    await router.route(PHONE, 'xyz', 'text');
+    expect(sm.setState).toHaveBeenCalledWith(PHONE, ConversationStateEnum.IDLE);
+    expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('Bienvenue chez notre boutique'));
   });
 
   it('« bonjour » à l’état IDLE → menu principal (mot-clé de retour accueil)', async () => {
@@ -426,6 +457,21 @@ describe('ConversationRouter', () => {
     expect(sender.sendText).not.toHaveBeenCalled();
   });
 
+  it('numéro commerçant saisi avec « + » et espaces au dashboard → reconnu (samePhone)', async () => {
+    configSvc.getNotifyPhone.mockResolvedValue('+221 77 123 45 67');
+    payment.handleMerchantValidation.mockResolvedValue(true);
+    await router.route(PHONE, 'VALIDER 1a2b3c4d', 'text');
+    expect(payment.handleMerchantValidation).toHaveBeenCalledWith(PHONE, 'VALIDER 1a2b3c4d');
+    expect(sender.sendText).not.toHaveBeenCalled();
+  });
+
+  it('commerçant + « VALIDER » non reconnu par PaymentModule → flux normal', async () => {
+    configSvc.getNotifyPhone.mockResolvedValue(PHONE);
+    payment.handleMerchantValidation.mockResolvedValue(false);
+    await router.route(PHONE, 'VALIDER', 'text');
+    expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('Bienvenue chez notre boutique'));
+  });
+
   it('numéro NON notifié → « VALIDER <ref> » n’est pas intercepté', async () => {
     configSvc.getNotifyPhone.mockResolvedValue('22170000000');
     await router.route(PHONE, 'VALIDER 1a2b3c4d', 'text');
@@ -437,9 +483,98 @@ describe('ConversationRouter', () => {
   // Divers
   // -------------------------------------------------------------------------
 
+  // -------------------------------------------------------------------------
+  // File séquentielle par numéro (bug 8)
+  // -------------------------------------------------------------------------
+
+  it('deux messages simultanés du même numéro sont traités l’un après l’autre', async () => {
+    sm.getSession.mockResolvedValue(makeSession({ state: ConversationStateEnum.BROWSING_CATALOG }));
+    const events: string[] = [];
+    let release: () => void = () => undefined;
+    catalog.handle.mockImplementationOnce(async (_p: string, text: string) => {
+      events.push(`start:${text}`);
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      events.push(`end:${text}`);
+    });
+    catalog.handle.mockImplementationOnce(async (_p: string, text: string) => {
+      events.push(`start:${text}`);
+      events.push(`end:${text}`);
+    });
+
+    const first = router.route(PHONE, 'premier', 'text');
+    const second = router.route(`+${PHONE}`, 'second', 'text'); // même numéro, autre format
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual(['start:premier']); // le 2e attend la fin du 1er
+    release();
+    await Promise.all([first, second]);
+    expect(events).toEqual(['start:premier', 'end:premier', 'start:second', 'end:second']);
+  });
+
+  it('une erreur sur un message ne bloque pas les suivants du même numéro', async () => {
+    sm.getSession.mockResolvedValue(makeSession({ state: ConversationStateEnum.BROWSING_CATALOG }));
+    catalog.handle.mockRejectedValueOnce(new Error('boom'));
+    const first = router.route(PHONE, 'a', 'text');
+    const second = router.route(PHONE, 'b', 'text');
+    await expect(first).rejects.toThrow('boom');
+    await expect(second).resolves.toBeUndefined();
+    expect(catalog.handle).toHaveBeenLastCalledWith(PHONE, 'b');
+  });
+
+  it('des numéros différents ne s’attendent pas mutuellement', async () => {
+    sm.getSession.mockResolvedValue(makeSession({ state: ConversationStateEnum.BROWSING_CATALOG }));
+    catalog.handle.mockImplementationOnce(() => new Promise<void>(() => undefined)); // bloqué à jamais
+    void router.route(PHONE, 'bloque', 'text');
+    await expect(router.route('22170000001', 'libre', 'text')).resolves.toBeUndefined();
+    expect(catalog.handle).toHaveBeenCalledWith('22170000001', 'libre');
+  });
+
   it('isLivreur() expose le résultat du service de détection', async () => {
     isLivreurSvc.mockResolvedValue(true);
     await expect(router.isLivreur(PHONE)).resolves.toBe(true);
     expect(isLivreurSvc).toHaveBeenCalledWith(PHONE);
+  });
+});
+
+describe('ConversationRouter — désinscription marketing (STOP)', () => {
+  let router: ConversationRouter;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    router = new ConversationRouter(catalog as never, order as never, payment as never, agent as never);
+    sm.getSession.mockResolvedValue(makeSession());
+    isLivreurSvc.mockResolvedValue(false);
+    gui.isOnboardingState.mockReturnValue(false);
+    configSvc.getNotifyPhone.mockResolvedValue(null);
+    optOut.mockResolvedValue(false);
+  });
+
+  it('STOP : enregistre l’opt-out, accuse réception et NE route PAS vers un module', async () => {
+    optOut.mockResolvedValue(true);
+
+    await router.route(PHONE, 'STOP', 'text');
+
+    expect(optOut).toHaveBeenCalledWith(PHONE, 'STOP');
+    expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('désinscrit'));
+    expect(catalog.handle).not.toHaveBeenCalled();
+    expect(order.handle).not.toHaveBeenCalled();
+    expect(payment.handle).not.toHaveBeenCalled();
+  });
+
+  it('STOP est prioritaire même pendant un paiement en cours', async () => {
+    optOut.mockResolvedValue(true);
+    sm.getSession.mockResolvedValue(makeSession({ state: ConversationStateEnum.AWAITING_PAYMENT }));
+
+    await router.route(PHONE, 'stop', 'text');
+
+    expect(payment.handle).not.toHaveBeenCalled();
+    expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('commandes en cours ne sont pas affectées'));
+  });
+
+  it('un message normal n’est pas traité comme un opt-out', async () => {
+    await router.route(PHONE, 'catalogue', 'text');
+
+    expect(sender.sendText).not.toHaveBeenCalledWith(PHONE, expect.stringContaining('désinscrit'));
   });
 });

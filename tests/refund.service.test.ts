@@ -4,14 +4,12 @@
  * autres tests du projet (tests/setup.ts fournit les env vars).
  */
 import { prisma } from '../src/config/database';
-import { RefundError, refundOrder, isRefundable } from '../src/modules/payments/refund.service';
+import { RefundError, RefundNotFoundError, refundOrder, isRefundable } from '../src/modules/payments/refund.service';
 import { PaymentStatus } from '../src/modules/payments/payment.types';
 
 jest.mock('../src/config/database', () => ({
   prisma: {
-    order: { findUnique: jest.fn(), update: jest.fn() },
-    payment: { update: jest.fn() },
-    product: { update: jest.fn() },
+    order: { findUnique: jest.fn() },
     $transaction: jest.fn(),
   },
 }));
@@ -39,19 +37,27 @@ function makeOrder(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
+/** Transaction interactive simulée : `fn` reçoit un client `tx` mocké. */
+function makeTx(order: unknown, counts: { order?: number; payment?: number } = {}) {
+  const tx = {
+    order: {
+      findUnique: jest.fn().mockResolvedValue(order),
+      updateMany: jest.fn().mockResolvedValue({ count: counts.order ?? 1 }),
+    },
+    payment: { updateMany: jest.fn().mockResolvedValue({ count: counts.payment ?? 1 }) },
+    product: { update: jest.fn().mockResolvedValue({}) },
+  };
+  (mockedPrisma.$transaction as jest.Mock).mockImplementation(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx));
+  return tx;
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
-  // Les vrais appels Prisma retournent des PrismaPromise (objets) : on fait
-  // écho des arguments pour que le tableau $transaction soit inspectable.
-  (mockedPrisma.payment.update as jest.Mock).mockImplementation((args: unknown) => args);
-  (mockedPrisma.order.update as jest.Mock).mockImplementation((args: unknown) => args);
-  (mockedPrisma.product.update as jest.Mock).mockImplementation((args: unknown) => args);
-  (mockedPrisma.$transaction as jest.Mock).mockResolvedValue([]);
 });
 
 describe('refundOrder', () => {
   it('marque REFUNDED, annule la commande et remet les produits en stock', async () => {
-    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue(makeOrder());
+    const tx = makeTx(makeOrder());
 
     const result = await refundOrder('order-r1');
 
@@ -64,40 +70,54 @@ describe('refundOrder', () => {
       { productId: 'prod-2', quantity: 1 },
     ]);
 
-    // Transaction atomique : 1 payment.update + 1 order.update + 2 restocks
     expect(mockedPrisma.$transaction).toHaveBeenCalledTimes(1);
-    const ops = (mockedPrisma.$transaction as jest.Mock).mock.calls[0][0];
-    expect(ops).toHaveLength(4);
-    expect(ops[0]).toMatchObject({ where: { id: 'pay-1' }, data: { status: 'REFUNDED' } });
-    expect(ops[1]).toMatchObject({ where: { id: 'order-r1' }, data: { status: 'CANCELLED' } });
-    expect(ops[2]).toMatchObject({
-      where: { id: 'prod-1' },
-      data: { stock: { increment: 2 } },
+    expect(tx.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order-r1', status: { not: 'CANCELLED' } },
+      data: { status: 'CANCELLED' },
     });
-    expect(ops[3]).toMatchObject({
-      where: { id: 'prod-2' },
-      data: { stock: { increment: 1 } },
+    expect(tx.payment.updateMany).toHaveBeenCalledWith({
+      where: { id: 'pay-1', status: PaymentStatus.SUCCESS },
+      data: { status: PaymentStatus.REFUNDED },
     });
+    expect(tx.product.update).toHaveBeenCalledTimes(2);
+    expect(tx.product.update).toHaveBeenCalledWith({ where: { id: 'prod-1' }, data: { stock: { increment: 2 } } });
+    expect(tx.product.update).toHaveBeenCalledWith({ where: { id: 'prod-2' }, data: { stock: { increment: 1 } } });
   });
 
   it('rejette une commande introuvable (RefundError)', async () => {
-    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue(null);
-    await expect(refundOrder('nope')).rejects.toThrow(RefundError);
-    expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+    const tx = makeTx(null);
+    await expect(refundOrder('nope')).rejects.toThrow(RefundNotFoundError);
+    await expect(refundOrder('nope')).rejects.toThrow(RefundError); // sous-classe : compatible
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
   });
 
-  it('est idempotent : refuse une commande déjà annulée', async () => {
-    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue(makeOrder({ status: 'CANCELLED' }));
+  it('est idempotent : refuse une commande déjà annulée (sans restock)', async () => {
+    const tx = makeTx(makeOrder({ status: 'CANCELLED' }));
     await expect(refundOrder('order-r1')).rejects.toThrow('déjà annulée');
-    expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
   });
 
   it('rejette une commande sans paiement SUCCESS (COD)', async () => {
-    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue(
-      makeOrder({ payments: [{ id: 'pay-2', provider: 'CINETPAY', transactionId: 'tx-2', amount: 3500, status: PaymentStatus.PENDING }] }),
+    const tx = makeTx(
+      makeOrder({
+        payments: [{ id: 'pay-2', provider: 'CINETPAY', transactionId: 'tx-2', amount: 3500, status: PaymentStatus.PENDING }],
+      }),
     );
     await expect(refundOrder('order-r1')).rejects.toThrow('Aucun paiement SUCCESS');
-    expect(mockedPrisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('double remboursement concurrent : le perdant du compare-and-set ne restocke pas', async () => {
+    const tx = makeTx(makeOrder(), { order: 0 });
+    await expect(refundOrder('order-r1')).rejects.toThrow('déjà annulée');
+    expect(tx.payment.updateMany).not.toHaveBeenCalled();
+    expect(tx.product.update).not.toHaveBeenCalled();
+  });
+
+  it('paiement déjà remboursé par une autre requête : échec (rollback de la transaction)', async () => {
+    const tx = makeTx(makeOrder(), { payment: 0 });
+    await expect(refundOrder('order-r1')).rejects.toThrow('Paiement déjà remboursé');
+    expect(tx.product.update).not.toHaveBeenCalled();
   });
 });
 

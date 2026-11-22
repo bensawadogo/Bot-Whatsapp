@@ -10,6 +10,7 @@ import type { Redis } from 'ioredis';
 import { config } from '../config/env';
 import { redis } from '../config/redis';
 import { logger } from '../config/logger';
+import { redactPhone } from './phone';
 import type { CartItem } from '../modules/orders/order.types';
 
 // ---------------------------------------------------------------------------
@@ -55,7 +56,14 @@ export interface ConversationState {
   state: ConversationStateEnum;
   // exactOptionalPropertyTypes: true → les champs optionnels acceptent
   // explicitement `undefined` pour permettre leur remise à zéro.
+  /** Commande en attente de paiement (Mobile Money) — lue par PaymentModule. */
   currentOrderId?: string | undefined;
+  /**
+   * Dernière commande créée par ce flow (COD ou Mobile Money). Sert à
+   * reconnaître une double confirmation (« 1 » envoyé deux fois) ; remis à
+   * zéro au démarrage d'une nouvelle commande.
+   */
+  lastOrderId?: string | undefined;
   /** Produit sélectionné dans le catalogue, en attente de la quantité. */
   pendingProductId?: string | undefined;
   /** Sous-état du flow de commande (OrderFlowState — voir order.types.ts). */
@@ -104,7 +112,7 @@ export class SessionManager {
       try {
         return JSON.parse(raw) as ConversationState;
       } catch {
-        logger.warn(`Session corrompue pour ${phone} — JSON invalide dans Redis, réinitialisation`);
+        logger.warn(`Session corrompue pour ${redactPhone(phone)} — JSON invalide dans Redis, réinitialisation`);
         await this.client.del(this.key(phone));
       }
     }
@@ -120,7 +128,7 @@ export class SessionManager {
   /** Change l'état de la conversation et rafraîchit le TTL (sans double lecture Redis). */
   async setState(phone: string, state: ConversationStateEnum): Promise<void> {
     await this.updateState(phone, { state });
-    logger.debug(`Session ${phone} → ${state}`);
+    logger.debug(`Session ${redactPhone(phone)} → ${state}`);
   }
 
   /**

@@ -13,7 +13,8 @@
  *   2. Côté marchand (manuel) : valider le remboursement dans le back-office
  *      du fournisseur avec l'identifiant de transaction fourni.
  *
- * Toutes les écritures se font dans une transaction Prisma (all-or-nothing).
+ * Toutes les lectures/écritures se font dans une transaction Prisma
+ * interactive (all-or-nothing, compare-and-set anti double remboursement).
  */
 import { prisma } from '../../config/database';
 import { logger } from '../../config/logger';
@@ -38,55 +39,86 @@ export class RefundError extends Error {
   }
 }
 
+/** Commande inconnue : sous-classe de RefundError (404 côté API, 409 pour les autres cas). */
+export class RefundNotFoundError extends RefundError {
+  constructor(orderId: string) {
+    super(`Commande ${orderId} introuvable`);
+    this.name = 'RefundNotFoundError';
+  }
+}
+
 /**
  * Rembourse une commande : paiement REFUNDED + commande CANCELLED + restock.
- * Idempotent : refuse une commande déjà remboursée ou annulée.
+ * Idempotent et sûr en concurrence : l'annulation est un compare-and-set
+ * (`updateMany` where status ≠ CANCELLED) DANS la transaction interactive —
+ * deux remboursements simultanés ne peuvent pas restocker deux fois.
  */
 export async function refundOrder(orderId: string): Promise<RefundResult> {
-  const order = await prisma.order.findUnique({
-    where: { id: orderId },
-    include: { items: true, payments: true },
-  });
+  return prisma.$transaction(async tx => {
+    const order = await tx.order.findUnique({
+      where: { id: orderId },
+      include: { items: true, payments: true },
+    });
 
-  if (!order) {
-    throw new RefundError(`Commande ${orderId} introuvable`);
-  }
-  if (order.status === 'CANCELLED') {
-    throw new RefundError('Commande déjà annulée — rien à rembourser');
-  }
+    if (!order) {
+      throw new RefundNotFoundError(orderId);
+    }
+    if (order.status === 'CANCELLED') {
+      throw new RefundError('Commande déjà annulée — rien à rembourser');
+    }
 
-  const paidPayment = order.payments.find((p) => p.status === PaymentStatus.SUCCESS);
-  if (!paidPayment) {
-    throw new RefundError('Aucun paiement SUCCESS rattaché à cette commande (COD : rembourser hors système)');
-  }
+    const paidPayment = order.payments.find(p => p.status === PaymentStatus.SUCCESS);
+    if (!paidPayment) {
+      throw new RefundError(
+        'Aucun paiement SUCCESS rattaché à cette commande (COD : rembourser hors système)',
+      );
+    }
 
-  const restocked = order.items.map((item) => ({ productId: item.productId, quantity: item.quantity }));
+    // 1. Commande annulée — compare-and-set (verrou anti double remboursement)
+    const cancelled = await tx.order.updateMany({
+      where: { id: order.id, status: { not: 'CANCELLED' } },
+      data: { status: 'CANCELLED' },
+    });
+    if (cancelled.count !== 1) {
+      throw new RefundError('Commande déjà annulée — rien à rembourser');
+    }
 
-  await prisma.$transaction([
-    // 1. Paiement marqué REFUNDED
-    prisma.payment.update({ where: { id: paidPayment.id }, data: { status: 'REFUNDED' } }),
-    // 2. Commande annulée
-    prisma.order.update({ where: { id: order.id }, data: { status: 'CANCELLED' } }),
+    // 2. Paiement SUCCESS → REFUNDED (compare-and-set également)
+    const refunded = await tx.payment.updateMany({
+      where: { id: paidPayment.id, status: PaymentStatus.SUCCESS },
+      data: { status: PaymentStatus.REFUNDED },
+    });
+    if (refunded.count !== 1) {
+      throw new RefundError('Paiement déjà remboursé');
+    }
+
     // 3. Restock des produits (increment atomique par ligne)
-    ...order.items.map((item) =>
-      prisma.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity } } }),
-    ),
-  ]);
+    const restocked = order.items.map(item => ({
+      productId: item.productId,
+      quantity: item.quantity,
+    }));
+    for (const item of restocked) {
+      await tx.product.update({
+        where: { id: item.productId },
+        data: { stock: { increment: item.quantity } },
+      });
+    }
 
-  // Étape fournisseur (manuelle) : consignée pour le marchand.
-  logger.warn(
-    `[refund] Commande ${order.id} remboursée en base (${paidPayment.amount} XOF). ` +
-      `Action marchand : valider le remboursement ${paidPayment.provider} pour la transaction ` +
-      `${paidPayment.transactionId} dans le back-office.`,
-  );
+    // Étape fournisseur (manuelle) : consignée pour le marchand.
+    logger.warn(
+      `[refund] Commande ${order.id} remboursée en base (${paidPayment.amount} XOF). ` +
+        `Action marchand : valider le remboursement ${paidPayment.provider} pour la transaction ` +
+        `${paidPayment.transactionId} dans le back-office.`,
+    );
 
-  return {
-    orderId: order.id,
-    transactionId: paidPayment.transactionId,
-    provider: paidPayment.provider as PaymentProvider,
-    amount: paidPayment.amount,
-    restocked,
-  };
+    return {
+      orderId: order.id,
+      transactionId: paidPayment.transactionId,
+      provider: paidPayment.provider as PaymentProvider,
+      amount: paidPayment.amount,
+      restocked,
+    };
+  });
 }
 
 /** Vérifie si une commande est remboursable (paiement SUCCESS, non annulée). */

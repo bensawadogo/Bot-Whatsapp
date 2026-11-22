@@ -5,31 +5,39 @@
  * Le logging des requêtes est activé uniquement hors production afin de
  * ne pas dégrader les performances ni polluer les logs en production.
  */
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, type Prisma } from '@prisma/client';
 
 import { config } from './env';
 import { logger } from './logger';
 
-export const prisma = new PrismaClient({
-  log: config.server.isProduction
-    ? [{ emit: 'event', level: 'error' }]
-    : [{ emit: 'event', level: 'query' }, { emit: 'event', level: 'error' }, { emit: 'event', level: 'warn' }],
+/** Niveaux émis sous forme d'événements (routés vers winston ci-dessous). */
+type PrismaLogEvent = 'query' | 'warn' | 'error';
+
+const logDefinitions: Prisma.LogDefinition[] = config.server.isProduction
+  ? [
+      { emit: 'event', level: 'warn' },
+      { emit: 'event', level: 'error' },
+    ]
+  : [
+      { emit: 'event', level: 'query' },
+      { emit: 'event', level: 'warn' },
+      { emit: 'event', level: 'error' },
+    ];
+
+export const prisma = new PrismaClient<Prisma.PrismaClientOptions, PrismaLogEvent>({
+  log: logDefinitions,
 });
 
-// Les requêtes Prisma sont routées vers winston (un seul système de logs)
-prisma.$on('query' as never, (event: unknown) => {
-  const e = event as { query: string; duration: number };
-  logger.debug(`Prisma query (${e.duration}ms) : ${e.query}`);
+// Les requêtes Prisma sont routées vers winston (un seul système de logs).
+// En production, l'événement 'query' n'est jamais émis (non déclaré ci-dessus).
+prisma.$on('query', (event: Prisma.QueryEvent) => {
+  logger.debug(`Prisma query (${event.duration}ms) : ${event.query}`);
 });
 
-prisma.$on('warn' as never, (event: unknown) => {
-  const e = event as { message: string };
-  logger.warn(`Prisma : ${e.message}`);
+prisma.$on('warn', (event: Prisma.LogEvent) => {
+  logger.warn(`Prisma : ${event.message}`);
 });
 
-prisma.$on('error' as never, (event: unknown) => {
-  const e = event as { message: string };
-  logger.error(`Prisma : ${e.message}`);
+prisma.$on('error', (event: Prisma.LogEvent) => {
+  logger.error(`Prisma : ${event.message}`);
 });
-
-// Schéma initial appliqué (tables Product/Order/Payment) — voir prisma/migrations.

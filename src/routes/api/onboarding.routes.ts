@@ -23,7 +23,8 @@ export const onboardingRouter = Router();
 onboardingRouter.use(authMiddleware);
 
 const metaSchema = z.object({
-  phoneNumberId: z.string().min(5).max(80),
+  // Identifiant numérique Meta : il est concaténé dans l'URL Graph API (pas de « / », « ? », « .. »)
+  phoneNumberId: z.string().regex(/^\d+$/).min(5).max(80),
   accessToken: z.string().min(20).max(500),
   webhookToken: z.string().min(10).max(200).optional(),
 });

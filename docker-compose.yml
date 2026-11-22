@@ -305,6 +305,7 @@ services:
       - evolution-api
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/admin-allowlist.conf:/etc/nginx/admin-allowlist.conf:ro
       - ./nginx/ssl:/etc/nginx/ssl:ro
       - ./nginx/certbot/www:/var/www/certbot:ro
     networks:

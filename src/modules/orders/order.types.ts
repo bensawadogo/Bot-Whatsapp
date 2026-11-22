@@ -54,10 +54,20 @@ export interface Order {
   createdAt: Date;
 }
 
+/**
+ * Ligne demandée à la création. `unitPrice` est IGNORÉ : le prix est toujours
+ * relu depuis `Product.price` en base (jamais de prix venu du client/panier).
+ */
+export interface CreateOrderItemDto {
+  productId: string;
+  quantity: number;
+  unitPrice?: number | undefined;
+}
+
 /** Données nécessaires à la création d'une commande. */
 export interface CreateOrderDto {
   phoneNumber: string;
-  items: OrderItem[];
+  items: CreateOrderItemDto[];
   paymentMethod: PaymentMethod;
   address: string;
 }

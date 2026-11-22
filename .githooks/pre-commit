@@ -1,0 +1,10 @@
+#!/bin/sh
+# AfriBot — garde-fou avant chaque commit : typage strict + lint (rapide, sans jest).
+# Activation : npm run hooks:install   (git config core.hooksPath .githooks)
+# Contournement exceptionnel : git commit --no-verify (à éviter).
+set -e
+echo "[pre-commit] typecheck..."
+npm run --silent typecheck
+echo "[pre-commit] lint..."
+npm run --silent lint
+echo "[pre-commit] OK"

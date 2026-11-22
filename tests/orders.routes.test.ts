@@ -2,7 +2,10 @@
  * Tests — API REST commandes (mock du service, pas de PostgreSQL requis).
  */
 import express from 'express';
+import jwt from 'jsonwebtoken';
 import request from 'supertest';
+
+import { config } from '../src/config/env';
 
 import * as orderService from '../src/modules/orders/order.service';
 import { OrderStatus, PaymentMethod, type Order } from '../src/modules/orders/order.types';
@@ -15,6 +18,13 @@ jest.mock('../src/modules/orders/order.service', () => ({
 
 const app = express();
 app.use('/api', ordersRouter);
+
+/** Les routes commandes sont protégées par le JWT dashboard. */
+const TOKEN = jwt.sign({ merchantId: 'admin', email: 'admin@afribot.test' }, config.server.jwtSecret, {
+  algorithm: 'HS256',
+  expiresIn: '1h',
+});
+const AUTH = { Authorization: `Bearer ${TOKEN}` };
 
 const sampleOrder: Order = {
   id: 'order-abc-123',
@@ -41,7 +51,7 @@ describe('GET /api/orders', () => {
       totalPages: 1,
     });
 
-    const res = await request(app).get('/api/orders').expect(200);
+    const res = await request(app).get('/api/orders').set(AUTH).expect(200);
 
     expect(res.body.orders).toHaveLength(1);
     expect(res.body.orders[0].totalFormatted).toBe('3 000 FCFA');
@@ -58,7 +68,7 @@ describe('GET /api/orders', () => {
       limit: 10,
       totalPages: 0,
     });
-    await request(app).get('/api/orders?status=confirmed&phone=221771234567&page=2&limit=10').expect(200);
+    await request(app).get('/api/orders?status=confirmed&phone=221771234567&page=2&limit=10').set(AUTH).expect(200);
     expect(orderService.listOrders).toHaveBeenCalledWith(
       expect.objectContaining({
         status: OrderStatus.CONFIRMED,
@@ -70,12 +80,12 @@ describe('GET /api/orders', () => {
   });
 
   it('rejette un statut inconnu (400)', async () => {
-    await request(app).get('/api/orders?status=FOO').expect(400);
+    await request(app).get('/api/orders?status=FOO').set(AUTH).expect(400);
     expect(orderService.listOrders).not.toHaveBeenCalled();
   });
 
   it('rejette une pagination hors bornes (400)', async () => {
-    await request(app).get('/api/orders?limit=200').expect(400);
+    await request(app).get('/api/orders?limit=200').set(AUTH).expect(400);
     expect(orderService.listOrders).not.toHaveBeenCalled();
   });
 });
@@ -83,13 +93,25 @@ describe('GET /api/orders', () => {
 describe('GET /api/orders/:id', () => {
   it('retourne le détail de la commande', async () => {
     (orderService.getOrderById as jest.Mock).mockResolvedValue(sampleOrder);
-    const res = await request(app).get('/api/orders/order-abc-123').expect(200);
+    const res = await request(app).get('/api/orders/order-abc-123').set(AUTH).expect(200);
     expect(res.body.order.id).toBe('order-abc-123');
     expect(res.body.order.totalFormatted).toBe('3 000 FCFA');
   });
 
   it('404 si commande introuvable', async () => {
     (orderService.getOrderById as jest.Mock).mockResolvedValue(null);
-    await request(app).get('/api/orders/nope').expect(404);
+    await request(app).get('/api/orders/nope').set(AUTH).expect(404);
+  });
+});
+
+describe('Sécurité — /api/orders exige le JWT dashboard', () => {
+  it('GET /api/orders sans token → 401 (aucune fuite de données clients)', async () => {
+    await request(app).get('/api/orders').expect(401);
+    expect(orderService.listOrders).not.toHaveBeenCalled();
+  });
+
+  it('GET /api/orders/:id sans token → 401', async () => {
+    await request(app).get('/api/orders/order-abc-123').expect(401);
+    expect(orderService.getOrderById).not.toHaveBeenCalled();
   });
 });

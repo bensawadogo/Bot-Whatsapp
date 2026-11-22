@@ -10,6 +10,9 @@ import { logger } from '../../config/logger';
 import { messageSender } from '../../shared/sender';
 import { authMiddleware } from '../../shared/auth.middleware';
 import { configService } from '../../shared/config.service';
+import { dropMaskedSecrets, maskConfigSecrets } from '../../shared/secret.mask';
+import { redactPhone } from '../../shared/phone';
+import { isSafePublicHttpsUrl } from '../../shared/url.guard';
 import { SINGLE_TENANT_MERCHANT_ID } from '../../shared/tenant';
 import * as deliveryService from '../../modules/delivery/delivery.service';
 
@@ -24,7 +27,12 @@ const phoneRegex = /^\+?\d{8,15}$/;
 const configUpdateSchema = z.object({
   businessName: z.string().min(2).max(60).optional(),
   businessDescription: z.string().max(300).nullable().optional(),
-  logoUrl: z.string().url().nullable().optional(),
+  logoUrl: z
+    .string()
+    .max(2048)
+    .refine(isSafePublicHttpsUrl, { message: 'logoUrl doit être une URL https publique' })
+    .nullable()
+    .optional(),
   openHour: z.number().int().min(0).max(23).optional(),
   closeHour: z.number().int().min(0).max(24).optional(),
   timezone: z.string().max(60).optional(),
@@ -59,7 +67,7 @@ const livreurSchema = z.object({
 
 configRouter.get('/', async (_req: Request, res: Response) => {
   const cfg = await configService.getConfig(SINGLE_TENANT_MERCHANT_ID);
-  res.json({ config: cfg });
+  res.json({ config: maskConfigSecrets(cfg) });
 });
 
 // --- PUT /api/config — mise à jour (validation Zod stricte) ------------------
@@ -72,9 +80,10 @@ configRouter.put('/', async (req: Request, res: Response) => {
   }
 
   // updateConfig rafraîchit le cache Redis {prefix}config:{merchantId} (TTL 1 h)
-  const cfg = await configService.updateConfig(parsed.data, SINGLE_TENANT_MERCHANT_ID);
+  // Un secret renvoyé tel quel (masque « ••••abcd ») ne doit pas écraser le vrai jeton
+  const cfg = await configService.updateConfig(dropMaskedSecrets(parsed.data), SINGLE_TENANT_MERCHANT_ID);
   logger.info('Config mise à jour depuis le dashboard');
-  res.json({ success: true, config: cfg });
+  res.json({ success: true, config: maskConfigSecrets(cfg) });
 });
 
 // --- PUT /api/config/welcome-message — message d'accueil (testé avant save) --
@@ -106,7 +115,7 @@ configRouter.put('/welcome-message', async (req: Request, res: Response) => {
     { welcomeMessage: message, defaultLanguage: language },
     SINGLE_TENANT_MERCHANT_ID,
   );
-  res.json({ success: true, config: cfg });
+  res.json({ success: true, config: maskConfigSecrets(cfg) });
 });
 
 // --- POST /api/config/test-message — vérifier la connexion WhatsApp ----------
@@ -123,7 +132,7 @@ configRouter.post('/test-message', async (req: Request, res: Response) => {
     return;
   }
   await messageSender.sendText(notifyPhone, message);
-  logger.info(`Message de test envoyé au commerçant (${notifyPhone})`);
+  logger.info(`Message de test envoyé au commerçant (${redactPhone(notifyPhone)})`);
   res.json({ success: true, sentTo: notifyPhone, message });
 });
 

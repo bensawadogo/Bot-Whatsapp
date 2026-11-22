@@ -1,4 +1,4 @@
-﻿/**
+/**
  * AfriBot — chargement et validation des variables d'environnement.
  *
  * Toutes les variables sont validées avec Zod au démarrage : si une variable
@@ -22,7 +22,14 @@ const serverSchema = z.object({
   JWT_SECRET: z
     .string()
     .min(32, "JWT_SECRET doit faire au moins 32 caractères"),
-  JWT_EXPIRES_IN: z.string().default("7d"),
+  // Durée de validité d'un token : « 3600 », « 45m », « 12h » ou « 7d ».
+  JWT_EXPIRES_IN: z
+    .string()
+    .regex(/^\d+[smhd]?$/, "JWT_EXPIRES_IN doit être un nombre de secondes ou une durée (ex: 45m, 12h, 7d)")
+    .default("7d"),
+  // Durée de session ABSOLUE (jours) : au-delà, /api/auth/refresh refuse et
+  // impose une reconnexion, même si le token a été renouvelé entre-temps.
+  JWT_MAX_SESSION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
   DASHBOARD_ADMIN_EMAIL: z.string().email("DASHBOARD_ADMIN_EMAIL doit être un email valide"),
   DASHBOARD_ADMIN_PASSWORD: z.string().min(8, "DASHBOARD_ADMIN_PASSWORD doit faire au moins 8 caractères"),
 });
@@ -55,6 +62,15 @@ const evolutionSchema = z.object({
   WA_BUSINESS_TOKEN_WEBHOOK: z.string().min(1, "WA_BUSINESS_TOKEN_WEBHOOK est obligatoire"),
   WA_BUSINESS_URL: z.string().url().default("https://graph.facebook.com"),
   WA_BUSINESS_VERSION: z.string().default("v20.0"),
+  // Token de vérification du webhook Meta (hub.verify_token). Optionnel :
+  // à défaut, WA_BUSINESS_TOKEN_WEBHOOK est réutilisé (compatibilité).
+  META_VERIFY_TOKEN: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().min(8).optional()),
+});
+
+/** Meta Cloud API (Graph) — lecture du score qualité, templates. Optionnel. */
+const metaSchema = z.object({
+  META_PHONE_NUMBER_ID: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().optional()),
+  META_ACCESS_TOKEN: z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().optional()),
 });
 
 const paymentSchema = z.object({
@@ -70,15 +86,15 @@ const paymentSchema = z.object({
   // ces variables servent de valeurs par défaut de repli.
   MERCHANT_WAVE_NUMBER: z
     .string()
-    .regex(/^\+\?\d{8,15}$/, "MERCHANT_WAVE_NUMBER invalide (ex: +22670000000 ou 22670000000")
+    .regex(/^\+?\d{8,15}$/, "MERCHANT_WAVE_NUMBER invalide (ex: +22670000000 ou 22670000000)")
     .optional(),
   MERCHANT_ORANGE_NUMBER: z
     .string()
-    .regex(/^\+?\d{8,15}$/, "MERCHANT_ORANGE_NUMBER invalide (ex: +22674000000 ou 22674000000")
+    .regex(/^\+?\d{8,15}$/, "MERCHANT_ORANGE_NUMBER invalide (ex: +22674000000 ou 22674000000)")
     .optional(),
   MERCHANT_MOOV_NUMBER: z
     .string()
-    .regex(/^\+?\d{8,15}$/, "MERCHANT_MOOV_NUMBER invalide (ex: +22676000000 ou 22676000000")
+    .regex(/^\+?\d{8,15}$/, "MERCHANT_MOOV_NUMBER invalide (ex: +22676000000 ou 22676000000)")
     .optional(),
   // --- MODE C : agrégateur PawaPay (activé quand l'entreprise est créée) ---
   // Laisser PAWAPAY_API_TOKEN vide → repli automatique sur le MODE B.
@@ -102,7 +118,7 @@ const merchantSchema = z.object({
   MERCHANT_NAME: z.string().min(1).default("Mon commerce"),
   MERCHANT_PHONE: z
     .string()
-    .regex(/^\+\?\d{8,15}$/, "MERCHANT_PHONE doit être un numéro international (ex: +221771234567 ou 221771234567)")
+    .regex(/^\+?\d{8,15}$/, "MERCHANT_PHONE doit être un numéro international (ex: +221771234567 ou 221771234567)")
     .optional(),
   MERCHANT_TIMEZONE: z.string().default("Africa/Dakar"),
   // '' (variable vide dans .env) → undefined (horaires non configurés)
@@ -138,6 +154,17 @@ const campaignSchema = z.object({
     .default(false),
 });
 
+// Rétention / expiration — politiques de nettoyage automatique
+const retentionSchema = z.object({
+  /// Minutes avant l'annulation d'une commande Mobile Money restée PENDING
+  /// (le stock est alors restauré). Un client en mode B doit pouvoir payer
+  /// puis envoyer son code : ne pas descendre sous 15 min.
+  ORDER_PENDING_EXPIRY_MINUTES: z.coerce.number().int().min(15).max(10_080).default(60),
+  /// Jours avant l'effacement du TEXTE des messages (conversation_logs).
+  /// Les métadonnées (preuve d'opt-in, fenêtre 24 h) sont conservées. 0 = jamais.
+  CONVERSATION_TEXT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
+});
+
 // ---------------------------------------------------------------------------
 // Fusion des schémas + validation
 // ---------------------------------------------------------------------------
@@ -146,12 +173,14 @@ const envSchema = serverSchema
   .merge(databaseSchema)
   .merge(redisSchema)
   .merge(evolutionSchema)
+  .merge(metaSchema)
   .merge(paymentSchema)
   .merge(chatwootSchema)
   .merge(merchantSchema)
   .merge(n8nSchema)
   .merge(speechSchema)
-  .merge(campaignSchema);
+  .merge(campaignSchema)
+  .merge(retentionSchema);
 
 const parsed = envSchema.safeParse(process.env);
 
@@ -193,6 +222,16 @@ validateTimezone(merchantEnv.MERCHANT_TIMEZONE);
 
 const env = parsed.data;
 
+/** « 7d » / « 12h » / « 45m » / « 30s » / « 3600 » → secondes (déjà validé par Zod). */
+function durationToSeconds(value: string): number {
+  const match = /^(\d+)([smhd]?)$/.exec(value);
+  if (!match) throw new Error(`Durée invalide : ${value}`);
+  const amount = Number(match[1]);
+  const unit = match[2] ?? "";
+  const factor = unit === "d" ? 86_400 : unit === "h" ? 3_600 : unit === "m" ? 60 : 1;
+  return amount * factor;
+}
+
 export const config = {
   server: {
     nodeEnv: env.NODE_ENV,
@@ -202,6 +241,13 @@ export const config = {
     logLevel: env.LOG_LEVEL,
     jwtSecret: env.JWT_SECRET,
     jwtExpiresIn: env.JWT_EXPIRES_IN,
+    /** Durée de validité du token en secondes (signature JWT typée). */
+    jwtExpiresInSeconds: durationToSeconds(env.JWT_EXPIRES_IN),
+    /** Durée maximale d'une session (refresh compris), en secondes. */
+    jwtMaxSessionSeconds: env.JWT_MAX_SESSION_DAYS * 86_400,
+    /** Émetteur / audience signés et vérifiés dans chaque token. */
+    jwtIssuer: "afribot",
+    jwtAudience: "afribot-dashboard",
     dashboardAdminEmail: env.DASHBOARD_ADMIN_EMAIL,
     dashboardAdminPassword: env.DASHBOARD_ADMIN_PASSWORD,
   },
@@ -220,6 +266,12 @@ export const config = {
     waBusinessTokenWebhook: env.WA_BUSINESS_TOKEN_WEBHOOK,
     waBusinessUrl: env.WA_BUSINESS_URL,
     waBusinessVersion: env.WA_BUSINESS_VERSION,
+    /** Token hub.verify_token du webhook Meta (repli : WA_BUSINESS_TOKEN_WEBHOOK). */
+    metaVerifyToken: env.META_VERIFY_TOKEN ?? env.WA_BUSINESS_TOKEN_WEBHOOK,
+  },
+  meta: {
+    phoneNumberId: env.META_PHONE_NUMBER_ID,
+    accessToken: env.META_ACCESS_TOKEN,
   },
   payment: {
     cinetpay: {
@@ -273,6 +325,10 @@ export const config = {
     maxBlockRate: env.CAMPAIGN_MAX_BLOCK_RATE,
     rateLimitPerHour: env.CAMPAIGN_RATE_LIMIT_PER_HOUR,
     pauseOnYellow: env.CAMPAIGN_PAUSE_ON_YELLOW,
+  },
+  retention: {
+    orderPendingExpiryMinutes: env.ORDER_PENDING_EXPIRY_MINUTES,
+    conversationTextDays: env.CONVERSATION_TEXT_RETENTION_DAYS,
   },
 } as const;
 

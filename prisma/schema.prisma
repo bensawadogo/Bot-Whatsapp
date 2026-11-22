@@ -194,7 +194,8 @@ model MerchantConfig {
   deliveryEnabled Boolean @default(false)
   /// JSON: ["Secteur 15, Pissy", ...]
   deliveryZones   String  @default("[]")
-  deliveryFee     Float   @default(0)
+  /// Frais de livraison en FCFA (entier, pas de centimes en XOF)
+  deliveryFee     Int     @default(0)
   codEnabled      Boolean @default(true)
 
   // Langue
@@ -240,6 +241,26 @@ model ConversationLog {
   // Index composite : « dernier message client pour ce numéro » et opt-in
   @@index([phone, fromMe, createdAt])
   @@map("conversation_logs")
+}
+
+// ---------------------------------------------------------------------------
+// Préférences de contact — opt-out marketing (STOP / ARRÊT / DÉSABONNER)
+// ---------------------------------------------------------------------------
+// Un client qui répond STOP ne doit plus JAMAIS recevoir de campagne
+// (politique Meta + RGPD-like). Les messages de service (commande en cours)
+// restent autorisés : seul le marketing est coupé.
+model ContactPreference {
+  /// Numéro WhatsApp normalisé (chiffres uniquement)
+  phone             String    @id
+  /// Date de désinscription marketing (null = inscrit)
+  marketingOptOutAt DateTime?
+  /// Mot-clé utilisé (STOP, ARRET...) — traçabilité
+  optOutKeyword     String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([marketingOptOutAt])
+  @@map("contact_preferences")
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +347,11 @@ model Campaign {
   templateKey    String
   /// JSON des variables du template ({{1}}, {{2}}...)
   templateParams String    @default("{}")
+  /// Nom EXACT d'un template Meta APPROUVÉ (WhatsApp Manager). Sans lui, la
+  /// campagne ne cible que les contacts dans la fenêtre de service de 24 h.
+  metaTemplateName     String?
+  /// Code langue du template Meta (ex: fr, en_US)
+  metaTemplateLanguage String  @default("fr")
   /// ALL | ACTIVE_30 | ACTIVE_90 | DORMANT | NEW
   targetSegment  String    @default("ALL")
   scheduledAt    DateTime?
@@ -368,6 +394,9 @@ model CampaignContact {
   deliveredAt DateTime?
   readAt      DateTime?
   repliedAt   DateTime?
+  /// Identifiant du message WhatsApp (wamid / key.id renvoyé par Evolution à l'envoi) :
+  /// sert à rattacher les accusés de statut (délivré / lu) au contact de la campagne.
+  wamid       String?
 
   // Tracking CTWA
   /// Identifiant de clic Meta (click-to-WhatsApp ad)
@@ -377,6 +406,7 @@ model CampaignContact {
   @@unique([campaignId, phoneNumber])
   @@index([campaignId, status])
   @@index([phoneNumber])
+  @@index([wamid])
   @@map("campaign_contacts")
 }
 

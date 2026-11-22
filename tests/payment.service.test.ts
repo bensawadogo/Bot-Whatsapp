@@ -145,10 +145,10 @@ describe('createFedaPayLink', () => {
 describe('verifyPayment', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('vérifie un paiement CinetPay (ACCEPTED → true)', async () => {
-    mockedAxios.post.mockResolvedValue({ data: { code: '00', data: { status: 'ACCEPTED' } } });
-    const ok = await verifyPayment('tx-cp-1', PaymentProvider.CINETPAY);
-    expect(ok).toBe(true);
+  it('vérifie un paiement CinetPay (ACCEPTED → ok) et remonte le montant fournisseur', async () => {
+    mockedAxios.post.mockResolvedValue({ data: { code: '00', data: { status: 'ACCEPTED', amount: '1500' } } });
+    const result = await verifyPayment('tx-cp-1', PaymentProvider.CINETPAY);
+    expect(result).toEqual({ ok: true, status: 'ACCEPTED', amount: 1500 });
     expect(mockedAxios.post).toHaveBeenCalledWith(
       expect.stringContaining('/payment/check'),
       expect.objectContaining({ transaction_id: 'tx-cp-1' }),
@@ -156,28 +156,47 @@ describe('verifyPayment', () => {
     );
   });
 
-  it('refuse un paiement CinetPay non ACCEPTED', async () => {
-    mockedAxios.post.mockResolvedValue({ data: { code: '00', data: { status: 'PENDING' } } });
-    const ok = await verifyPayment('tx-cp-2', PaymentProvider.CINETPAY);
-    expect(ok).toBe(false);
+  it('CinetPay ACCEPTED sans montant : ok mais amount=null (le module refusera de valider)', async () => {
+    mockedAxios.post.mockResolvedValue({ data: { code: '00', data: { status: 'ACCEPTED' } } });
+    const result = await verifyPayment('tx-cp-1b', PaymentProvider.CINETPAY);
+    expect(result.ok).toBe(true);
+    expect(result.amount).toBeNull();
   });
 
-  it('vérifie un paiement FedaPay (approved → true)', async () => {
+  it('refuse un paiement CinetPay non ACCEPTED', async () => {
+    mockedAxios.post.mockResolvedValue({ data: { code: '00', data: { status: 'PENDING' } } });
+    const result = await verifyPayment('tx-cp-2', PaymentProvider.CINETPAY);
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe('PENDING');
+  });
+
+  it('vérifie un paiement FedaPay (approved → ok)', async () => {
     fedapay.Transaction.retrieve.mockResolvedValue({ status: 'approved' });
-    const ok = await verifyPayment('tx-fp-1', PaymentProvider.FEDAPAY);
-    expect(ok).toBe(true);
+    const result = await verifyPayment('tx-fp-1', PaymentProvider.FEDAPAY);
+    expect(result.ok).toBe(true);
   });
 
   it('refuse un paiement FedaPay décliné', async () => {
     fedapay.Transaction.retrieve.mockResolvedValue({ status: 'cancelled' });
-    const ok = await verifyPayment('tx-fp-2', PaymentProvider.FEDAPAY);
-    expect(ok).toBe(false);
+    const result = await verifyPayment('tx-fp-2', PaymentProvider.FEDAPAY);
+    expect(result.ok).toBe(false);
   });
 
-  it('retourne false en cas d’erreur réseau CinetPay', async () => {
+  it('refuse un paiement FedaPay remboursé (refunded ≠ encaissé)', async () => {
+    fedapay.Transaction.retrieve.mockResolvedValue({ status: 'refunded' });
+    const result = await verifyPayment('tx-fp-3', PaymentProvider.FEDAPAY);
+    expect(result.ok).toBe(false);
+  });
+
+  it('refuse (ok=false) en cas d’erreur réseau CinetPay', async () => {
     mockedAxios.post.mockRejectedValue(new Error('timeout'));
-    const ok = await verifyPayment('tx-cp-bad', PaymentProvider.CINETPAY);
-    expect(ok).toBe(false);
+    const result = await verifyPayment('tx-cp-bad', PaymentProvider.CINETPAY);
+    expect(result.ok).toBe(false);
+  });
+
+  it('DIRECT (mode B) n’est jamais vérifiable par webhook', async () => {
+    const result = await verifyPayment('DIRECT-1', PaymentProvider.DIRECT);
+    expect(result.ok).toBe(false);
   });
 });
 

@@ -12,7 +12,7 @@
 import { Router, type Request, type Response } from 'express';
 
 import { logger } from '../../config/logger';
-import { isRefundable, refundOrder, RefundError } from '../../modules/payments/refund.service';
+import { isRefundable, refundOrder, RefundError, RefundNotFoundError } from '../../modules/payments/refund.service';
 import { authMiddleware, type AuthenticatedRequest } from '../../shared/auth.middleware';
 
 const router = Router();
@@ -70,6 +70,10 @@ router.post(
         },
       });
     } catch (err) {
+      if (err instanceof RefundNotFoundError) {
+        res.status(404).json({ success: false, error: err.message });
+        return;
+      }
       if (err instanceof RefundError) {
         res.status(409).json({ success: false, error: err.message });
         return;

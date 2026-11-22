@@ -4,7 +4,8 @@
  *   GET /api/orders        → liste paginée (?page=&limit=&status=&phone=)
  *   GET /api/orders/:id    → détail d'une commande (avec lignes)
  *
- * Lecture seule : les mutations de statut passent par le bot (COD à la
+ * Protégé par le JWT dashboard (authMiddleware, route par route : ce routeur
+ * est monté sur /api). Lecture seule : les mutations passent par le bot (COD à la
  * livraison, webhooks paiement) — l'écriture dashboard viendra avec le JWT
  * (Phase 5).
  */
@@ -13,6 +14,7 @@ import { Router, type Request, type Response } from 'express';
 import { logger } from '../../config/logger';
 import * as orderService from '../../modules/orders/order.service';
 import { OrderStatus, type Order } from '../../modules/orders/order.types';
+import { authMiddleware } from '../../shared/auth.middleware';
 import { formatPrice } from '../../shared/format';
 import { parsePagination } from '../../shared/pagination';
 
@@ -59,7 +61,7 @@ function serializeOrder(o: Order): {
  * GET /api/orders — liste paginée des commandes, plus récentes d'abord.
  * ?page=1&limit=20&status=CONFIRMED&phone=22177xxxxxxx
  */
-router.get('/orders', async (req: Request, res: Response): Promise<void> => {
+router.get('/orders', authMiddleware, async (req: Request, res: Response): Promise<void> => {
   const pagination = parsePagination(req.query);
   if (!pagination) {
     res.status(400).json({ error: 'Paramètres invalides : page >= 1, limit entre 1 et 100.' });
@@ -99,7 +101,7 @@ router.get('/orders', async (req: Request, res: Response): Promise<void> => {
 /**
  * GET /api/orders/:id — détail d'une commande par identifiant.
  */
-router.get('/orders/:id', async (req: Request, res: Response): Promise<void> => {
+router.get('/orders/:id', authMiddleware, async (req: Request, res: Response): Promise<void> => {
   const id = req.params.id;
   if (typeof id !== 'string' || id.length === 0) {
     res.status(400).json({ error: 'Identifiant commande manquant.' });

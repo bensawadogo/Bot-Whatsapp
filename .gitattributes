@@ -4,3 +4,10 @@
 *.conf text eol=lf
 *.yml text eol=lf
 *.yaml text eol=lf
+# Code source : toujours LF (cohérent avec .editorconfig / .prettierrc)
+*.ts text eol=lf
+*.js text eol=lf
+*.json text eol=lf
+*.prisma text eol=lf
+*.md text eol=lf
+.githooks/* text eol=lf

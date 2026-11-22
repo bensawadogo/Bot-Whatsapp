@@ -417,30 +417,33 @@ describe('updateDeliveryStatus', () => {
 });
 
 describe('findDeliveryForLivreur (garde-fou propriété)', () => {
-  it('retourne la livraison si elle appartient au livreur (numéro normalisé)', async () => {
-    mockedPrisma.delivery.findUnique.mockResolvedValue(makeDeliveryRow());
+  it('filtre en SQL sur le livreur normalisé ET le préfixe de commande', async () => {
+    mockedPrisma.delivery.findFirst.mockResolvedValue(makeDeliveryRow());
 
     const delivery = await deliveryService.findDeliveryForLivreur(
       '+221 77 123 45 67@s.whatsapp.net',
-      'abcdef123456',
+      '  ABCDEF12  ',
     );
+
+    expect(mockedPrisma.delivery.findFirst).toHaveBeenCalledWith({
+      where: { livreurPhone: PHONE, orderId: { startsWith: 'abcdef12' } },
+      orderBy: { assignedAt: 'desc' },
+    });
     expect(delivery?.id).toBe('del-1');
   });
 
-  it('retourne null pour un AUTRE livreur', async () => {
-    mockedPrisma.delivery.findUnique.mockResolvedValue(makeDeliveryRow());
+  it('retourne null quand la course n’appartient pas à ce livreur (aucune ligne)', async () => {
+    mockedPrisma.delivery.findFirst.mockResolvedValue(null);
 
     await expect(
       deliveryService.findDeliveryForLivreur('221789999999', 'abcdef123456'),
     ).resolves.toBeNull();
   });
 
-  it('retourne null si la livraison n est assignée à personne', async () => {
-    mockedPrisma.delivery.findUnique.mockResolvedValue(makeDeliveryRow({ livreurPhone: null }));
-
-    await expect(
-      deliveryService.findDeliveryForLivreur(PHONE, 'abcdef123456'),
-    ).resolves.toBeNull();
+  it('ne requête pas la base pour un numéro ou une référence vide', async () => {
+    await expect(deliveryService.findDeliveryForLivreur('', 'abcdef12')).resolves.toBeNull();
+    await expect(deliveryService.findDeliveryForLivreur(PHONE, '   ')).resolves.toBeNull();
+    expect(mockedPrisma.delivery.findFirst).not.toHaveBeenCalled();
   });
 });
 

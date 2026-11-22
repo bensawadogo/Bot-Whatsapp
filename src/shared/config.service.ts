@@ -288,7 +288,15 @@ export class ConfigService {
     const view = toView(row);
     // Écriture directe dans le cache : la config vient d'être modifiée, elle
     // doit être visible immédiatement par le prochain message traité.
-    await redis.set(this.key(merchantId), JSON.stringify(view), 'EX', CONFIG_CACHE_TTL_SECONDS);
+    try {
+      await redis.set(this.key(merchantId), JSON.stringify(view), 'EX', CONFIG_CACHE_TTL_SECONDS);
+    } catch (err) {
+      // La base est déjà à jour : une panne Redis ne doit pas faire croire à
+      // un échec de l'enregistrement. On purge le cache (best effort) pour
+      // qu'aucune ancienne valeur ne survive jusqu'à l'expiration du TTL.
+      logger.warn(`Cache config ${merchantId} non rafraîchi après mise à jour : ${String(err)}`);
+      await this.invalidate(merchantId);
+    }
     logger.info(`Configuration commerçant ${merchantId} mise à jour`);
     return view;
   }

@@ -124,7 +124,45 @@ Ce fichier est le backlog de référence du projet AfriBot. Chaque tâche est su
 
 ## BUGS CONNUS
 
-(vide au démarrage)
+> Dernier audit : 10/11/2026 (remplace celui du 06/10/2026, qui concluait à tort « aucune dette »).
+> Tableau complet, dette restante et risques : `docs/AUDIT_DETTE.md`.
+> Validation : typecheck OK · lint OK · 71 suites / 1 459 tests OK · couverture 94,9 % lignes.
+
+### Corrigés (10/11/2026)
+
+- [x] P0 Routes `POST /webhook/messages` et `/payment` imbriquées dans le handler GET (webhook.controller.ts) — corrigé + `tests/webhook.routes.mount.test.ts`.
+- [x] P0 `GET /api/orders` et `/api/orders/:id` publics (fuite données clients) — `authMiddleware` + tests 401.
+- [x] P0 Regex `MERCHANT_PHONE` / `MERCHANT_WAVE_NUMBER` (`\+\?` littéral) → crash au démarrage — corrigé.
+- [x] P0 Commande PAID après annulation, double reçu, annulation sans remise en stock — machine d'états + compare-and-set (`order.service.ts`).
+- [x] P0 Montant du webhook utilisé au lieu du montant fournisseur — `verifyPayment()` → `{ ok, status, amount }`.
+- [x] P0 Double remboursement concurrent — `refundOrder` transactionnel + compare-and-set.
+- [x] P0 `createOrder` faisait confiance au prix client — recalcul depuis `Product.price`.
+- [x] P1 Mode B (VALIDER/REFUSER), PawaPay (UUID, montant entier), zod par fournisseur, `trust proxy`, rate-limit limité à `/webhook/payment`.
+- [x] P1 Onboarding : prise de contrôle par un non-commerçant — corrigé.
+- [x] P1 Conformité Meta : templates Cloud API réels, opt-out `STOP` (+ migration), destinataires internes.
+- [x] P1 Job d'expiration des commandes Mobile Money PENDING (libère le stock).
+- [x] P1 `META_VERIFY_TOKEN` distinct du secret HMAC pour `GET /webhook`.
+- [x] Dette : scripts de patch à la racine supprimés, `shared/phone.ts`, `shared/keywords.ts`, `shared/merchant.notifier.ts`, découpage campagnes/livraison, encodage U+FFFD/BOM, PII masquée dans les logs.
+- [x] R3 Jetons Meta/PawaPay masqués dans `/api/config` (+ masque ignoré au PUT) · R4 `imageUrl`/`logoUrl` https public uniquement (anti-SSRF) · R5 plafond de session absolu 7 j sur `/refresh` · secret HMAC webhook plus envoyé à l'API Graph.
+- [x] R8 Code mort `voice.availability.ts` supprimé (la feature notes vocales reste au backlog Phase 6).
+- [x] R7 Gros fichiers découpés (`payment.module` 526→280, `delivery.module` 524→116, `order.module` 503→63, `campaign.service` 450→39, `webhook.controller` 298→148) — refactoring pur, API inchangée.
+- [x] R9 Rétention : texte des messages effacé après `CONVERSATION_TEXT_RETENTION_DAYS` (défaut 90 j), opt-in conservé · R10 expiration configurable `ORDER_PENDING_EXPIRY_MINUTES` (défaut 60, min 15).
+- [x] R12 `.editorconfig`, `eol=lf` dans `.gitattributes`, hook `.githooks/pre-commit` (à activer : `npm run hooks:install`).
+- [x] Tests : parcours de commande complet (35) et envoi de campagnes (24) ; couverture 53,6 % → 65,9 %.
+- [x] R6 Statuts de messages des campagnes : `wamid` stocké à l'envoi (migration additive `20261121000000_campaign_contact_wamid`), `handleStatusWebhook` idempotent/monotone, événement Evolution `messages.update` traité après HMAC. **À confirmer sur un vrai événement Evolution** (format du payload et égalité `keyId` = identifiant renvoyé à l'envoi).
+- [x] Défauts corrigés grâce aux nouveaux tests : onboarding (`constructor`/`__proto__` acceptés comme heure), `phoneNumberId` non numérique inséré dans l'URL Graph, `updateConfig` renvoyait 500 si seul Redis tombait.
+- [x] R11 Couverture 53,6 % → 81,2 % (onboarding, routes remboursements/livraison/conformité/catalogue/campagnes, ciblage, config, agent.module, authMiddleware) ; seuil minimal imposé dans `jest.config.js`.
+- [x] Outillage : jest exécutait les copies `.kilo/worktrees/` en double (> 5 min → 72 s).
+
+### À faire (par priorité)
+
+- [ ] **R1 (P1, déploiement)** `/evolution/` et l'éditeur `/n8n/` sont restreints par `nginx/admin-allowlist.conf` (refus par défaut ; callback Meta et `/n8n/webhook/` laissés ouverts). **Avant déploiement** : y ajouter votre IP, lancer `nginx -t`, vérifier que le callback Meta est bien `/evolution/webhook/meta`, puis tester la réception d'un message. `/chatwoot/` reste public.
+- [ ] **R2 (P1)** Vérifier `.env` : `JWT_SECRET` long et aléatoire ; mot de passe admin dashboard = **hash bcrypt**. *À faire par le propriétaire.*
+- [ ] **Migrations** : jouer `20261109000000_campaign_optout_fcfa` (et la conversion `Float → Int`) sur une **copie** de la base avant la production.
+- [ ] R11 (P3) Rejouer les scénarios de `tests/integration/` contre une base PostgreSQL/Redis jetable (SQL brut du ciblage et de l'expiration, migrations). Les tests actuels utilisent des fakes en mémoire (`npm run test:integration`).
+- [ ] **Après déploiement** : relever un vrai événement `messages.update` d'Evolution et vérifier que `wamid` et `keyId` coïncident (sinon les compteurs délivré/lu restent à 0).
+- [ ] R7 (P3) Fichiers restants > 400 lignes (`payment.service`, `meta.compliance`, `guided.onboarding`, `delivery.service`) : à découper seulement lors d'une modification.
+- [ ] R12 (P3) Activer le hook (`npm run hooks:install`) ; mettre à jour `.agents/dette-technique.md`.
 
 ## NOTES TECHNIQUES
 

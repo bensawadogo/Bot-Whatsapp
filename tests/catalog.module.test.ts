@@ -271,7 +271,13 @@ describe('CatalogModule', () => {
     await module.handle(PHONE, 'commander');
 
     expect(svc.getProductById).toHaveBeenCalledWith('prod-1');
-    expect(sm.updateSession).toHaveBeenCalledWith(PHONE, { pendingProductId: 'prod-1', orderFlow: 'SELECT_QUANTITY' });
+    // Nouvelle commande : les références de commandes précédentes sont détachées
+    expect(sm.updateSession).toHaveBeenCalledWith(PHONE, {
+      pendingProductId: 'prod-1',
+      orderFlow: 'SELECT_QUANTITY',
+      currentOrderId: undefined,
+      lastOrderId: undefined,
+    });
     expect(sm.setState).toHaveBeenCalledWith(PHONE, ConversationStateEnum.ORDERING);
     expect(sender.sendText).toHaveBeenCalledWith(
       PHONE,
@@ -294,6 +300,50 @@ describe('CatalogModule', () => {
     await module.startOrder(PHONE, 'prod-1');
     expect(sender.sendText).toHaveBeenCalledWith(PHONE, 'Désolé, « Riz parfumé 5kg » est en rupture de stock.');
     expect(sm.setState).not.toHaveBeenCalled();
+  });
+
+  it.each(['catalogue', 'Catalogue', 'CATALOGUE ?', 'produits', 'produit', 'liste', 'voir', 'menu', '', '  ', 'prix', 'c’est combien ?'])(
+    'handle « %s » (mot envoyé par le router depuis IDLE) → catalogue page 1, jamais une recherche',
+    async (text) => {
+      svc.listProductsPaginated.mockResolvedValue({
+        products: manyProducts(2),
+        total: 2,
+        page: 1,
+        limit: 10,
+        totalPages: 1,
+      });
+      await module.handle(PHONE, text);
+      expect(svc.listProductsPaginated).toHaveBeenCalledWith({ page: 1, limit: 10 });
+      expect(svc.listProductsPaginated).not.toHaveBeenCalledWith(expect.objectContaining({ query: expect.anything() }));
+      expect(sender.sendList).toHaveBeenCalledWith(PHONE, 'Notre catalogue', expect.any(Array));
+      expect(sender.sendText).not.toHaveBeenCalledWith(PHONE, expect.stringContaining('Aucun produit ne correspond'));
+    },
+  );
+
+  it('handle « c’est combien le riz ? » → recherche sur « riz » uniquement', async () => {
+    svc.listProductsPaginated.mockResolvedValue({ products: [makeProduct()], total: 1, page: 1, limit: 10, totalPages: 1 });
+    await module.handle(PHONE, 'C’est combien le riz ?');
+    expect(svc.listProductsPaginated).toHaveBeenCalledWith({ query: 'riz', page: 1, limit: 10 });
+  });
+
+  it('handle recherche accentuée — les accents du terme sont conservés', async () => {
+    svc.listProductsPaginated.mockResolvedValue({ products: [], total: 0, page: 1, limit: 10, totalPages: 0 });
+    await module.handle(PHONE, 'prix du café');
+    expect(svc.listProductsPaginated).toHaveBeenCalledWith({ query: 'café', page: 1, limit: 10 });
+  });
+
+  it('handle titre de ligne de liste « 2. Sucre 1kg — 800 FCFA » → sélection du produit 2', async () => {
+    pageStore.set(PAGE_KEY, JSON.stringify({ page: 0, productIds: ['prod-1', 'prod-2'] }));
+    svc.getProductById.mockResolvedValue(makeProduct({ id: 'prod-2', name: 'Sucre 1kg' }));
+    await module.handle(PHONE, '2. Sucre 1kg — 800 FCFA');
+    expect(svc.getProductById).toHaveBeenCalledWith('prod-2');
+    expect(sm.updateSession).toHaveBeenCalledWith(PHONE, { pendingProductId: 'prod-2' });
+  });
+
+  it('handle « Suivant » (majuscule) → pagination', async () => {
+    svc.listProductsPaginated.mockResolvedValue({ products: manyProducts(1), total: 1, page: 1, limit: 10, totalPages: 1 });
+    await module.handle(PHONE, 'Suivant');
+    expect(sender.sendList).toHaveBeenCalled();
   });
 
   it('handle recherche — aucun résultat → message dédié', async () => {

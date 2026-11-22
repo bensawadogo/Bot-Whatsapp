@@ -6,12 +6,15 @@
 import { config } from '../src/config/env';
 import { prisma } from '../src/config/database';
 import { redis } from '../src/config/redis';
+import { configService } from '../src/shared/config.service';
+import { isRegisteredLivreur } from '../src/modules/delivery/delivery.service';
 import {
   MAX_BODY_LENGTH,
   SERVICE_WINDOW_MS,
   checkMessageCompliance,
   checkWindowCompliance,
   enforceOptIn,
+  handleOptOutKeyword,
   isInternalRecipient,
   logConversation,
   normalize,
@@ -23,7 +26,18 @@ jest.mock('../src/config/database', () => ({
       create: jest.fn(),
       findFirst: jest.fn(),
     },
+    contactPreference: {
+      upsert: jest.fn(),
+    },
   },
+}));
+
+jest.mock('../src/shared/config.service', () => ({
+  configService: { getNotifyPhone: jest.fn() },
+}));
+
+jest.mock('../src/modules/delivery/delivery.service', () => ({
+  isRegisteredLivreur: jest.fn(),
 }));
 
 jest.mock('../src/config/redis', () => ({
@@ -118,18 +132,28 @@ describe('normalize', () => {
 });
 
 describe('isInternalRecipient', () => {
-  it('retourne false quand le numéro commerçant n est pas configuré', () => {
-    expect(isInternalRecipient('221771234567')).toBe(false);
+  beforeEach(() => {
+    (configService.getNotifyPhone as jest.Mock).mockResolvedValue(undefined);
+    (isRegisteredLivreur as jest.Mock).mockResolvedValue(false);
   });
 
-  it('détecte le numéro du commerçant (normalisé)', () => {
+  it('retourne false pour un client quelconque (aucun numéro interne configuré)', async () => {
+    await expect(isInternalRecipient('221771234567')).resolves.toBe(false);
+  });
+
+  it('retourne false pour un numéro vide ou non numérique', async () => {
+    await expect(isInternalRecipient('')).resolves.toBe(false);
+    await expect(isInternalRecipient('abc')).resolves.toBe(false);
+  });
+
+  it('détecte le numéro du commerçant (normalisé)', async () => {
     const mutableConfig = config as unknown as { merchant: { phone?: string } };
     const original = mutableConfig.merchant.phone;
     mutableConfig.merchant.phone = '221771234567';
     try {
-      expect(isInternalRecipient('221771234567')).toBe(true);
-      expect(isInternalRecipient('+221 77 123 45 67')).toBe(true);
-      expect(isInternalRecipient('221771234568')).toBe(false);
+      await expect(isInternalRecipient('221771234567')).resolves.toBe(true);
+      await expect(isInternalRecipient('+221 77 123 45 67')).resolves.toBe(true);
+      await expect(isInternalRecipient('221771234568')).resolves.toBe(false);
     } finally {
       if (original === undefined) {
         delete mutableConfig.merchant.phone;
@@ -137,6 +161,21 @@ describe('isInternalRecipient', () => {
         mutableConfig.merchant.phone = original;
       }
     }
+  });
+
+  it('détecte le numéro de notification configuré au dashboard', async () => {
+    (configService.getNotifyPhone as jest.Mock).mockResolvedValue('+221 78 000 00 00');
+    await expect(isInternalRecipient('221780000000')).resolves.toBe(true);
+  });
+
+  it('détecte un livreur actif enregistré', async () => {
+    (isRegisteredLivreur as jest.Mock).mockResolvedValue(true);
+    await expect(isInternalRecipient('221700000001')).resolves.toBe(true);
+  });
+
+  it('ne throw jamais si la config dashboard est illisible', async () => {
+    (configService.getNotifyPhone as jest.Mock).mockRejectedValue(new Error('db down'));
+    await expect(isInternalRecipient('221771234567')).resolves.toBe(false);
   });
 });
 
@@ -264,5 +303,37 @@ describe('logConversation (journal + cache fenêtre)', () => {
   it('ignore un numéro vide', async () => {
     await logConversation({ phone: '   ', fromMe: false, text: 'x', type: 'text' });
     expect(prisma.conversationLog.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('handleOptOutKeyword (STOP marketing)', () => {
+  const upsert = () => prisma.contactPreference.upsert as jest.Mock;
+
+  it.each(['STOP', 'stop', ' Stop. ', 'ARRÊT', 'arret', 'Désabonner', 'unsubscribe'])(
+    'enregistre l’opt-out pour %j',
+    async text => {
+      await expect(handleOptOutKeyword('+221 77 123 45 67', text)).resolves.toBe(true);
+
+      expect(upsert()).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { phone: '221771234567' },
+          create: expect.objectContaining({ phone: '221771234567', marketingOptOutAt: expect.any(Date) }),
+          update: expect.objectContaining({ marketingOptOutAt: expect.any(Date) }),
+        }),
+      );
+    },
+  );
+
+  it.each(['je veux arrêter de recevoir ça', 'stop the car', 'catalogue', 'oui', ''])(
+    'ne se déclenche PAS sur une phrase qui contient le mot : %j',
+    async text => {
+      await expect(handleOptOutKeyword('221771234567', text)).resolves.toBe(false);
+      expect(upsert()).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ignore un numéro vide', async () => {
+    await expect(handleOptOutKeyword('', 'STOP')).resolves.toBe(false);
+    expect(upsert()).not.toHaveBeenCalled();
   });
 });

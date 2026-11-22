@@ -12,6 +12,9 @@ import { logger } from '../../config/logger';
 import { config } from '../../config/env';
 import { history } from '../../shared/history';
 import { ConversationStateEnum, sessionManager } from '../../shared/session';
+import { configService } from '../../shared/config.service';
+import { messageSender } from '../../shared/sender';
+import { redactPhone } from '../../shared/phone';
 import { EscalationReason } from './agent.types';
 
 /** Client REST minimal Chatwoot (API v1 — self-hosted, retry 3 × backoff). */
@@ -96,14 +99,22 @@ class ChatwootClient {
   }
 }
 
+/** Chatwoot utilisable (URL, clé, compte et inbox renseignés). */
+function isChatwootConfigured(): boolean {
+  const cw = config.chatwoot;
+  return Boolean(cw.url && cw.apiKey && cw.accountId && cw.inboxId);
+}
+
 export class AgentModule {
   private readonly chatwoot = new ChatwootClient();
-/** Point d'entrée du module : relaye les messages du client à l'agent. */
+
+  /** Point d'entrée du module : relaye les messages du client à l'agent. */
   async handle(phone: string, message: string): Promise<void> {
     const session = await sessionManager.getSession(phone);
     const conversationId = session.chatwootConversationId;
     if (!conversationId) {
-      // Conversation absente (config incomplète au moment de l'escalade) : on re-tente
+      // Conversation absente (escalade précédente en échec) : on re-tente —
+      // sans Chatwoot, escalateToHuman informe le client et repasse IDLE.
       await this.escalateToHuman(phone, EscalationReason.BOT_STUCK);
       return;
     }
@@ -111,32 +122,52 @@ export class AgentModule {
     try {
       await this.chatwoot.sendMessage(conversationId, message.slice(0, 2000), 'incoming');
     } catch (err) {
-      logger.error(`Relais Chatwoot ${phone} échoué : ${String(err)}`);
+      logger.error(`Relais Chatwoot ${redactPhone(phone)} échoué : ${String(err)}`);
     }
   }
 
   /**
-   * Escalade vers un agent humain : passe la session en AGENT_ESCALATION,
-   * retrouve/crée le contact, crée la conversation et y transfère l'historique.
+   * Escalade vers un agent humain.
+   *  - Chatwoot non configuré → le client est informé (recontact par le
+   *    commerçant), le commerçant est prévenu, la session repasse IDLE : le
+   *    client n'est jamais laissé dans un état où ses messages se perdent.
+   *  - Conversation déjà ouverte → simple relance de l'agent (l'historique
+   *    n'est PAS renvoyé à chaque « aide »).
+   *  - Sinon → contact + conversation + historique + alerte agent.
    */
   async escalateToHuman(phone: string, reason: EscalationReason): Promise<void> {
+    if (!isChatwootConfigured()) {
+      logger.warn(`Escalade ${redactPhone(phone)} (${reason}) : Chatwoot non configuré — client informé, retour au bot`);
+      await this.fallbackWithoutAgent(phone, reason);
+      return;
+    }
+
     await sessionManager.setState(phone, ConversationStateEnum.AGENT_ESCALATION);
-
-    const cw = config.chatwoot;
-    if (!cw.url || !cw.apiKey || !cw.accountId || !cw.inboxId) {
-      logger.warn(`Escalade ${phone} (${reason}) : configuration Chatwoot incomplète — session conservée`);
-      return;
-    }
-
     const session = await sessionManager.getSession(phone);
-    const conversationId = session.chatwootConversationId;
-    if (conversationId) {
-      // Conversation déjà ouverte : on renvoie l'historique à jour + alerte
-      await this.sendHistoryToConversation(phone, conversationId);
-      await this.notifyAgent(conversationId);
+    if (session.chatwootConversationId) {
+      await this.remindAgent(phone, session.chatwootConversationId, reason);
       return;
     }
+    await this.openConversation(phone, reason);
+  }
 
+  /** Conversation déjà ouverte : relance l'agent, rassure le client. */
+  private async remindAgent(phone: string, conversationId: number, reason: EscalationReason): Promise<void> {
+    try {
+      await this.chatwoot.sendMessage(
+        conversationId,
+        `Le client demande à nouveau un agent humain (raison : ${reason}).`,
+        'outgoing',
+      );
+      await this.notifyAgent(conversationId);
+    } catch (err) {
+      logger.error(`Relance agent (conversation #${conversationId}) échouée : ${String(err)}`);
+    }
+    await this.sendSafely(phone, 'Un conseiller a déjà été prévenu, il vous répond ici dès que possible.');
+  }
+
+  /** Nouvelle escalade : contact + conversation + historique + alerte. */
+  private async openConversation(phone: string, reason: EscalationReason): Promise<void> {
     try {
       // 1. Retrouver ou créer le contact Chatwoot
       let contactId = await this.chatwoot.searchContact(phone);
@@ -164,7 +195,56 @@ export class AgentModule {
       // 5. Alerter l'agent (n8n ou log)
       await this.notifyAgent(createdId);
     } catch (err) {
-      logger.error(`Escalade Chatwoot pour ${phone} échouée : ${String(err)}`);
+      logger.error(`Escalade Chatwoot pour ${redactPhone(phone)} échouée : ${String(err)}`);
+      await this.fallbackWithoutAgent(phone, reason);
+      return;
+    }
+    await this.sendSafely(phone, 'Un conseiller a été prévenu et va vous répondre ici très vite.');
+  }
+
+  /**
+   * Pas d'agent joignable : message au client (avec horaires si connus),
+   * alerte au commerçant, retour à l'état IDLE.
+   */
+  private async fallbackWithoutAgent(phone: string, reason: EscalationReason): Promise<void> {
+    await sessionManager.setState(phone, ConversationStateEnum.IDLE);
+    const hours = await this.openingHoursHint();
+    await this.sendSafely(
+      phone,
+      [
+        'Aucun conseiller n’est disponible dans l’immédiat.',
+        `Le commerçant vous recontactera dès que possible${hours}.`,
+        'En attendant, tapez « menu » pour continuer avec le bot.',
+      ].join('\n'),
+    );
+    try {
+      const merchantPhone = await configService.getNotifyPhone();
+      if (merchantPhone) {
+        await messageSender.sendText(merchantPhone, `📞 Un client demande à parler à un humain (${reason}) : ${phone}`);
+      }
+    } catch (err) {
+      logger.warn(`Alerte commerçant (escalade sans Chatwoot) échouée : ${String(err)}`);
+    }
+  }
+
+  /** « (horaires : 09h — 18h) » si configurés, sinon chaîne vide. */
+  private async openingHoursHint(): Promise<string> {
+    try {
+      const cfg = await configService.getConfig();
+      if (cfg.openHour === undefined || cfg.closeHour === undefined) return '';
+      const pad = (h: number): string => String(h).padStart(2, '0');
+      return ` (horaires : ${pad(cfg.openHour)}h — ${pad(cfg.closeHour)}h)`;
+    } catch {
+      return '';
+    }
+  }
+
+  /** Envoi « best effort » au client : l'échec est logué, jamais propagé. */
+  private async sendSafely(phone: string, text: string): Promise<void> {
+    try {
+      await messageSender.sendText(phone, text);
+    } catch (err) {
+      logger.warn(`Envoi WhatsApp à ${redactPhone(phone)} échoué : ${String(err)}`);
     }
   }
 
@@ -208,7 +288,6 @@ export class AgentModule {
       chatwootContactId: undefined,
     });
     await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-    logger.info(`Escalade clôturée pour ${phone} — retour au bot`);
+    logger.info(`Escalade clôturée pour ${redactPhone(phone)} — retour au bot`);
   }
 }
-

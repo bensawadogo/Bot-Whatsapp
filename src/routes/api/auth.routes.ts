@@ -3,7 +3,7 @@
  * @description Routes d'authentification dashboard commerçant (Phase 5).
  *
  *   POST /api/auth/login    → JWT (email + mot de passe admin, env vars)
- *   POST /api/auth/refresh  → nouveau token (ancien expiré depuis < 1h)
+ *   POST /api/auth/refresh  → nouveau token (ancien expiré depuis < 1h, session ≤ 7 jours)
  *   GET  /api/auth/me       → profil du commerçant connecté (protégé)
  *
  * Multi-clients (SaaS) : merchantId = 'admin' pour l'instant — un commerçant
@@ -38,9 +38,18 @@ const loginSchema = z.object({
   password: z.string().min(8, 'Le mot de passe doit faire au moins 8 caractères'),
 });
 
-/** Signe un JWT { merchantId, email } avec la durée configurée. */
-function signToken(merchantId: string, email: string): string {
-  return jwt.sign({ merchantId, email }, config.server.jwtSecret, {
+/**
+ * Durée maximale ABSOLUE d'une session (depuis le login), quel que soit le nombre
+ * de rafraîchissements : un token volé ne peut pas être prolongé indéfiniment.
+ */
+export const MAX_SESSION_SECONDS = 7 * 24 * 3600;
+
+/**
+ * Signe un JWT { merchantId, email, authAt } avec la durée configurée.
+ * `authAt` = instant du login initial (secondes), conservé à chaque refresh.
+ */
+function signToken(merchantId: string, email: string, authAt: number = Math.floor(Date.now() / 1000)): string {
+  return jwt.sign({ merchantId, email, authAt }, config.server.jwtSecret, {
     // string env ('7d') → type StringValue de @types/jsonwebtoken (ms)
     expiresIn: config.server.jwtExpiresIn as unknown as NonNullable<jwt.SignOptions['expiresIn']>,
   });
@@ -56,6 +65,12 @@ const ADMIN_PASSWORD_HASH: string = ((): string => {
   const configured = config.server.dashboardAdminPassword;
   if (configured.startsWith('$2a$') || configured.startsWith('$2b$') || configured.startsWith('$2y$')) {
     return configured;
+  }
+  if (config.server.nodeEnv === 'production') {
+    logger.warn(
+      "DASHBOARD_ADMIN_PASSWORD est en clair dans l'environnement : stockez plutôt un hash bcrypt " +
+        "(ex. node -e \"console.log(require('bcryptjs').hashSync(process.argv[1], 12))\" <motdepasse>).",
+    );
   }
   return bcrypt.hashSync(configured, 10);
 })();
@@ -125,9 +140,17 @@ router.post('/refresh', async (req: Request, res: Response): Promise<void> => {
     if (typeof decoded.exp !== 'number' || decoded.exp + 3600 < Math.floor(Date.now() / 1000)) {
       throw new Error('Token expiré depuis trop longtemps');
     }
+    // Plafond absolu : début de session = authAt (ou iat pour les anciens tokens)
+    const authAt = typeof decoded.authAt === 'number' ? decoded.authAt : decoded.iat;
+    if (typeof authAt !== 'number' || authAt + MAX_SESSION_SECONDS < Math.floor(Date.now() / 1000)) {
+      throw new Error('Session trop ancienne — reconnexion obligatoire');
+    }
+    if (typeof decoded.merchantId !== 'string' || typeof decoded.email !== 'string') {
+      throw new Error('Payload JWT incomplet');
+    }
     res.json({
       success: true,
-      token: signToken(decoded.merchantId, decoded.email),
+      token: signToken(decoded.merchantId, decoded.email, authAt),
       expiresIn: config.server.jwtExpiresIn,
     });
   } catch (error) {

@@ -11,6 +11,7 @@ import { prisma } from '../../config/database';
 import { redis } from '../../config/redis';
 import { config } from '../../config/env';
 import { logger } from '../../config/logger';
+import { normalizePhone, redactPhone } from '../../shared/phone';
 import {
   DeliveryStatus,
   type AssignDeliveryOptions,
@@ -68,7 +69,7 @@ export async function isRegisteredLivreur(phone: string, force = false): Promise
     return isLivreur;
   } catch (err) {
     // Redis/PostgreSQL indisponible → on ne bloque pas le flux client
-    logger.warn(`Détection livreur ${normalized} échouée : ${String(err)}`);
+    logger.warn(`Détection livreur ${redactPhone(normalized)} échouée : ${String(err)}`);
     return false;
   }
 }
@@ -78,7 +79,7 @@ export async function invalidateLivreurCache(phone: string): Promise<void> {
   try {
     await redis.del(livreurCacheKey(phone));
   } catch (err) {
-    logger.debug(`Invalidation cache livreur ${phone} échouée : ${String(err)}`);
+    logger.debug(`Invalidation cache livreur ${redactPhone(phone)} échouée : ${String(err)}`);
   }
 }
 
@@ -87,15 +88,10 @@ export async function invalidateLivreurCache(phone: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 /**
- * Normalise un numéro WhatsApp : retire « + », espaces, tirets et le suffixe
- * `@s.whatsapp.net`. C'est la forme stockée dans `Livreur.phone` (UNIQUE).
+ * Ré-export de la normalisation unique (src/shared/phone.ts) : c'est la forme
+ * stockée dans `Livreur.phone` (UNIQUE). Conservé pour les imports existants.
  */
-export function normalizePhone(phone: string): string {
-  return phone
-    .trim()
-    .replace(/@s\.whatsapp\.net$/, '')
-    .replace(/[^\d]/g, '');
-}
+export { normalizePhone };
 
 /** Extrait la référence de commande d'une réponse « LIVRÉ <orderId> » (8 car.). */
 export function extractOrderIdReference(text: string): string | null {
@@ -204,7 +200,7 @@ export async function createLivreur(dto: CreateLivreurDto): Promise<Livreur> {
       zone: dto.zone?.trim() ?? null,
     },
   });
-  logger.info(`Livreur créé : ${row.name} (${row.phone})`);
+  logger.info(`Livreur créé : ${row.name} (${redactPhone(row.phone)})`);
   await invalidateLivreurCache(row.phone);
   return toLivreur(row);
 }
@@ -217,7 +213,7 @@ export async function deactivateLivreur(id: string): Promise<Livreur | null> {
     where: { id },
     data: { isActive: false, isAvailable: false },
   });
-  logger.info(`Livreur désactivé : ${row.name} (${row.phone})`);
+  logger.info(`Livreur désactivé : ${row.name} (${redactPhone(row.phone)})`);
   await invalidateLivreurCache(row.phone);
   return toLivreur(row);
 }
@@ -286,7 +282,7 @@ export async function upsertAssignedDelivery(input: {
     create: { orderId: input.orderId, ...shared },
     update: shared,
   });
-  logger.info(`Livraison ${row.id} → ASSIGNED (commande ${input.orderId}, livreur ${input.livreurPhone})`);
+  logger.info(`Livraison ${row.id} → ASSIGNED (commande ${input.orderId}, livreur ${redactPhone(input.livreurPhone)})`);
   return toDelivery(row);
 }
 
@@ -319,15 +315,42 @@ export async function updateDeliveryStatus(
 }
 
 /**
- * Livraison de la commande `orderId` appartenant à ce livreur — garde-fou :
- * un livreur ne peut confirmer qu'une commande qui lui a été assignée.
+ * Passe une livraison en DELIVERED de façon ATOMIQUE et idempotente
+ * (compare-and-set sur `status != DELIVERED`). Renvoie false si elle était
+ * déjà livrée (rejeu « LIVRÉ », double clic dashboard) : l'appelant ne doit
+ * alors RIEN refaire (paiement, compteur livreur, notifications).
  */
-export async function findDeliveryForLivreur(livreurPhone: string, orderId: string): Promise<Delivery | null> {
-  const row = await prisma.delivery.findUnique({ where: { orderId } });
-  if (!row) return null;
+export async function markDeliveryDelivered(
+  id: string,
+  extra: { codCollected: boolean; deliveredAt?: Date | undefined },
+): Promise<boolean> {
+  const result = await prisma.delivery.updateMany({
+    where: { id, status: { not: DeliveryStatus.DELIVERED as PrismaDeliveryStatus } },
+    data: {
+      status: DeliveryStatus.DELIVERED as PrismaDeliveryStatus,
+      codCollected: extra.codCollected,
+      deliveredAt: extra.deliveredAt ?? new Date(),
+    },
+  });
+  if (result.count === 1) logger.info(`Livraison ${id} → DELIVERED`);
+  return result.count === 1;
+}
+
+/**
+ * Livraison appartenant à ce livreur dont la commande commence par
+ * `reference` (référence courte à 8 caractères OU identifiant complet) —
+ * garde-fou : un livreur ne peut confirmer qu'une commande qui lui a été
+ * assignée. Fonctionne pour TOUTES ses courses, pas seulement la plus récente.
+ */
+export async function findDeliveryForLivreur(livreurPhone: string, reference: string): Promise<Delivery | null> {
   const livreur = normalizePhone(livreurPhone);
-  const owned = row.livreurPhone !== null && normalizePhone(row.livreurPhone) === livreur;
-  return owned ? toDelivery(row) : null;
+  const ref = reference.trim().toLowerCase();
+  if (!livreur || !ref) return null;
+  const row = await prisma.delivery.findFirst({
+    where: { livreurPhone: livreur, orderId: { startsWith: ref } },
+    orderBy: { assignedAt: 'desc' },
+  });
+  return row ? toDelivery(row) : null;
 }
 
 /** Livraisons en cours (ASSIGNED / PICKED_UP / EN_ROUTE) — dashboard. */

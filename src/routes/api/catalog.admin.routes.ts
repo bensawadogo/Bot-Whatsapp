@@ -18,11 +18,19 @@ import { logger } from '../../config/logger';
 import * as catalogService from '../../modules/catalog/catalog.service';
 import { authMiddleware } from '../../shared/auth.middleware';
 import { serializeProduct } from './catalog.serialize';
+import { isSafePublicHttpsUrl } from '../../shared/url.guard';
 
 const router = Router();
 
-/** imageUrl : URL http(s) ou chaîne vide (pas encore de photo). */
-const imageUrlSchema = z.string().url().or(z.literal(''));
+/**
+ * imageUrl : URL HTTPS publique ou chaîne vide (pas encore de photo).
+ * Evolution API / Meta téléchargent cette URL : on refuse http, localhost, IP privées,
+ * hôtes internes et identifiants intégrés (anti-SSRF, voir shared/url.guard.ts).
+ */
+const imageUrlSchema = z
+  .string()
+  .max(2048)
+  .refine(v => v === '' || isSafePublicHttpsUrl(v), { message: 'imageUrl doit être une URL https publique' });
 
 const createSchema = z.object({
   name: z.string().trim().min(1, 'Le nom est obligatoire').max(100),

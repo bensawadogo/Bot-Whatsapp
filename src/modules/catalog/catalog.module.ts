@@ -16,11 +16,39 @@ import { logger } from '../../config/logger';
 import { messageSender, type Button } from '../../shared/sender';
 import { formatPrice } from '../../shared/format';
 import { ConversationStateEnum, sessionManager } from '../../shared/session';
+import { redactPhone } from '../../shared/phone';
+import {
+  CATALOG_SEARCH_STOPWORDS,
+  KEYWORDS_CATALOG_EXIT,
+  KEYWORDS_CATALOG_NEXT,
+  KEYWORDS_CATALOG_ORDER,
+  KEYWORDS_CATALOG_PREVIOUS,
+  isKeyword,
+  normalizeInput,
+} from '../../shared/keywords';
 import * as catalogService from './catalog.service';
 import type { Product } from './catalog.types';
 
 /** Produits maximum par page (payload léger 2G/3G — docs/TODO.md Phase 1). */
 const PRODUCTS_PER_PAGE = 10;
+
+/**
+ * Termes de recherche utiles d'un message : retire les mots d'intention
+ * catalogue et les mots vides (« c'est combien le riz ? » → « riz »).
+ * Les mots conservés gardent leurs accents (recherche SQL fidèle).
+ * Chaîne vide → l'utilisateur demande simplement la liste.
+ */
+export function extractSearchQuery(message: string): string {
+  return message
+    .toLowerCase()
+    .replace(/[?!]/g, ' ')
+    .split(/\s+/)
+    .filter((word) => {
+      const key = normalizeInput(word).replace(/[^a-z0-9]/g, '');
+      return key !== '' && !CATALOG_SEARCH_STOPWORDS.has(key);
+    })
+    .join(' ');
+}
 
 /** Sous-état courant du catalogue (page + correspondance numéros). */
 interface CatalogPageState {
@@ -86,52 +114,74 @@ export class CatalogModule {
     await messageSender.sendButtons(phone, 'Que voulez-vous faire ?', buttons);
   }
 
-  /** Point d'entrée du module pour un message en état BROWSING_CATALOG. */
+  /**
+   * Point d'entrée du module (état BROWSING_CATALOG, ou depuis IDLE quand le
+   * router détecte une intention catalogue — il transmet alors le texte brut).
+   */
   async handle(phone: string, message: string): Promise<void> {
-    const normalized = message.trim().toLowerCase();
+    const normalized = normalizeInput(message);
 
-    // Pagination
-    if (normalized === 'suivant') {
-      const page = (await this.loadPage(phone))?.page ?? 0;
-      await this.sendCatalog(phone, page + 1);
-      return;
-    }
-    if (normalized === 'precedent' || normalized === 'retour') {
-      const page = (await this.loadPage(phone))?.page ?? 0;
-      await this.sendCatalog(phone, Math.max(0, page - 1));
-      return;
-    }
-    if (normalized === 'fin') {
-      await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-      await messageSender.sendText(phone, 'Retour au menu. Tapez « catalogue » pour revenir aux produits.');
-      return;
-    }
+    if (await this.handleNavigation(phone, normalized)) return;
 
-    // Sélection par numéro tapé (habitude SMS — les listes ne sont pas toujours cliquées)
-    const selection = normalized.match(/^(\d{1,2})$/);
+    // Sélection par numéro tapé (habitude SMS) ou titre de ligne de liste « 3. Riz… »
+    const selection = /^(\d{1,2})(?:\.(?:\s.*)?)?$/.exec(normalized);
     if (selection) {
-      const product = await this.resolveSelection(phone, Number(selection[1]));
-      if (!product) {
-        await messageSender.sendText(phone, 'Numéro inconnu. Tapez « catalogue » pour voir la liste des produits.');
-        return;
-      }
-      await this.sendProductDetail(phone, product);
+      await this.handleSelection(phone, Number(selection[1]));
       return;
     }
 
     // Démarrage de commande (bouton "Commander" ou texte)
-    if (normalized === 'commander') {
-      const session = await sessionManager.getSession(phone);
-      if (!session.pendingProductId) {
-        await messageSender.sendText(phone, 'Choisissez d\u2019abord un produit : tapez son numéro (ex: 1).');
-        return;
-      }
-      await this.startOrder(phone, session.pendingProductId);
+    if (isKeyword(normalized, KEYWORDS_CATALOG_ORDER)) {
+      await this.handleOrderRequest(phone);
       return;
     }
 
-    // Recherche libre par mot-clé
-    await this.handleSearch(phone, normalized);
+    // « catalogue », « produits », « voir », « c'est combien ? »... (ou vide)
+    // → liste complète. Sinon recherche libre sur les mots restants.
+    const query = extractSearchQuery(message);
+    if (query === '') {
+      await this.sendCatalog(phone, 0);
+      return;
+    }
+    await this.handleSearch(phone, query);
+  }
+
+  /** Pagination / sortie. Retourne true si le message a été consommé. */
+  private async handleNavigation(phone: string, normalized: string): Promise<boolean> {
+    if (isKeyword(normalized, KEYWORDS_CATALOG_NEXT)) {
+      const page = (await this.loadPage(phone))?.page ?? 0;
+      await this.sendCatalog(phone, page + 1);
+      return true;
+    }
+    if (isKeyword(normalized, KEYWORDS_CATALOG_PREVIOUS)) {
+      const page = (await this.loadPage(phone))?.page ?? 0;
+      await this.sendCatalog(phone, Math.max(0, page - 1));
+      return true;
+    }
+    if (isKeyword(normalized, KEYWORDS_CATALOG_EXIT)) {
+      await sessionManager.setState(phone, ConversationStateEnum.IDLE);
+      await messageSender.sendText(phone, 'Retour au menu. Tapez « catalogue » pour revenir aux produits.');
+      return true;
+    }
+    return false;
+  }
+
+  private async handleSelection(phone: string, selection: number): Promise<void> {
+    const product = await this.resolveSelection(phone, selection);
+    if (!product) {
+      await messageSender.sendText(phone, 'Numéro inconnu. Tapez « catalogue » pour voir la liste des produits.');
+      return;
+    }
+    await this.sendProductDetail(phone, product);
+  }
+
+  private async handleOrderRequest(phone: string): Promise<void> {
+    const session = await sessionManager.getSession(phone);
+    if (!session.pendingProductId) {
+      await messageSender.sendText(phone, 'Choisissez d’abord un produit : tapez son numéro (ex: 1).');
+      return;
+    }
+    await this.startOrder(phone, session.pendingProductId);
   }
 
   /** Démarre le flow de commande : session → ORDERING + sous-état quantité. */
@@ -146,9 +196,14 @@ export class CatalogModule {
       return;
     }
 
+    // Nouvelle commande : on détache toute commande précédente de la session
+    // (sinon « annuler » viserait une ancienne commande, éventuellement payée).
+    // Le panier est conservé (« ajouter » depuis le panier repasse par ici).
     await sessionManager.updateSession(phone, {
       pendingProductId: productId,
       orderFlow: 'SELECT_QUANTITY',
+      currentOrderId: undefined,
+      lastOrderId: undefined,
     });
     await sessionManager.setState(phone, ConversationStateEnum.ORDERING);
 
@@ -185,7 +240,7 @@ export class CatalogModule {
 
   /** Recherche libre : liste filtrée (pagination SQL) ou message "aucun résultat". */
   private async handleSearch(phone: string, query: string): Promise<void> {
-    logger.debug(`Recherche catalogue pour ${phone} : "${query}"`);
+    logger.debug(`Recherche catalogue pour ${redactPhone(phone)} : "${query}"`);
     const paged = await catalogService.listProductsPaginated({
       query,
       page: 1,

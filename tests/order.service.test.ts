@@ -9,14 +9,25 @@ import {
   getOrderById,
   updateOrderStatus,
   listOrders,
+  canTransition,
+  transitionOrderStatus,
+  cancelOrderAndRestock,
   InsufficientStockError,
   OrderNotFoundError,
+  OrderTransitionError,
 } from '../src/modules/orders/order.service';
 import { OrderStatus, PaymentMethod } from '../src/modules/orders/order.types';
 
 jest.mock('../src/config/database', () => ({
   prisma: {
-    order: { findUnique: jest.fn(), findMany: jest.fn(), count: jest.fn(), create: jest.fn(), update: jest.fn() },
+    order: {
+      findUnique: jest.fn(),
+      findMany: jest.fn(),
+      count: jest.fn(),
+      create: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn(),
+    },
     product: { findMany: jest.fn(), updateMany: jest.fn(), update: jest.fn() },
     $transaction: jest.fn(),
   },
@@ -163,21 +174,128 @@ describe('getOrderById', () => {
   });
 });
 
+describe("canTransition (machine d'états)", () => {
+  it.each([
+    ['PENDING', 'CONFIRMED', true],
+    ['PENDING', 'PAID', true],
+    ['CONFIRMED', 'PAID', true],
+    ['PAID', 'DELIVERED', true],
+    ['PAID', 'CONFIRMED', false],
+    ['CANCELLED', 'PAID', false],
+    ['DELIVERED', 'CANCELLED', false],
+    ['PAID', 'PAID', true],
+  ] as const)('%s → %s = %s', (from, to, expected) => {
+    expect(canTransition(from as OrderStatus, to as OrderStatus)).toBe(expected);
+  });
+});
+
+describe('transitionOrderStatus (compare-and-set)', () => {
+  it('ne transitionne que depuis les statuts sources autorisés', async () => {
+    (mockedPrisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
+
+    await expect(transitionOrderStatus('order-1', OrderStatus.PAID, [OrderStatus.PENDING])).resolves.toBe(true);
+
+    expect(mockedPrisma.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order-1', status: { in: ['PENDING'] } },
+      data: { status: 'PAID' },
+    });
+  });
+
+  it("retourne false (course perdue) si aucune ligne n'a changé", async () => {
+    (mockedPrisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 0 });
+
+    await expect(transitionOrderStatus('order-1', OrderStatus.PAID)).resolves.toBe(false);
+  });
+
+  it('refuse sans requête une source interdite (CANCELLED → PAID)', async () => {
+    await expect(transitionOrderStatus('order-1', OrderStatus.PAID, [OrderStatus.CANCELLED])).resolves.toBe(false);
+    expect(mockedPrisma.order.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('updateOrderStatus', () => {
-  it('met à jour le statut quand la commande existe', async () => {
-    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue({ id: 'order-1' });
-    (mockedPrisma.order.update as jest.Mock).mockResolvedValue({});
+  it('met à jour le statut quand la transition est autorisée', async () => {
+    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue({ status: 'PENDING' });
+    (mockedPrisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 1 });
 
     await updateOrderStatus('order-1', OrderStatus.CONFIRMED);
 
-    expect(mockedPrisma.order.update).toHaveBeenCalledWith({ where: { id: 'order-1' }, data: { status: 'CONFIRMED' } });
+    expect(mockedPrisma.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order-1', status: { in: ['PENDING'] } },
+      data: { status: 'CONFIRMED' },
+    });
+  });
+
+  it('est idempotent quand le statut est déjà celui demandé', async () => {
+    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue({ status: 'PAID' });
+
+    await expect(updateOrderStatus('order-1', OrderStatus.PAID)).resolves.toBeUndefined();
+    expect(mockedPrisma.order.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejette une transition interdite (CANCELLED → PAID)', async () => {
+    (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue({ status: 'CANCELLED' });
+
+    await expect(updateOrderStatus('order-1', OrderStatus.PAID)).rejects.toThrow(OrderTransitionError);
+    expect(mockedPrisma.order.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('rejette si le statut a changé entre lecture et écriture (course)', async () => {
+    (mockedPrisma.order.findUnique as jest.Mock)
+      .mockResolvedValueOnce({ status: 'PENDING' })
+      .mockResolvedValueOnce({ status: 'CANCELLED' });
+    (mockedPrisma.order.updateMany as jest.Mock).mockResolvedValue({ count: 0 });
+
+    await expect(updateOrderStatus('order-1', OrderStatus.PAID)).rejects.toThrow(OrderTransitionError);
   });
 
   it('rejette une commande introuvable (OrderNotFoundError)', async () => {
     (mockedPrisma.order.findUnique as jest.Mock).mockResolvedValue(null);
 
     await expect(updateOrderStatus('nope', OrderStatus.CONFIRMED)).rejects.toThrow(OrderNotFoundError);
-    expect(mockedPrisma.order.update).not.toHaveBeenCalled();
+    expect(mockedPrisma.order.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('cancelOrderAndRestock', () => {
+  function mockCancelTx(cancelCount: number) {
+    const cancelTx = {
+      order: { updateMany: jest.fn().mockResolvedValue({ count: cancelCount }) },
+      orderItem: {
+        findMany: jest.fn().mockResolvedValue([
+          { productId: 'prod-1', quantity: 2 },
+          { productId: 'prod-2', quantity: 1 },
+        ]),
+      },
+      product: { update: jest.fn().mockResolvedValue({}) },
+    };
+    (mockedPrisma.$transaction as jest.Mock).mockImplementation(
+      async (fn: (t: typeof cancelTx) => Promise<unknown>) => fn(cancelTx),
+    );
+    return cancelTx;
+  }
+
+  it('annule et restaure le stock de chaque ligne', async () => {
+    const cancelTx = mockCancelTx(1);
+
+    await expect(cancelOrderAndRestock('order-1')).resolves.toBe(true);
+
+    expect(cancelTx.order.updateMany).toHaveBeenCalledWith({
+      where: { id: 'order-1', status: { in: ['PENDING', 'CONFIRMED'] } },
+      data: { status: 'CANCELLED' },
+    });
+    expect(cancelTx.product.update).toHaveBeenCalledTimes(2);
+    expect(cancelTx.product.update).toHaveBeenCalledWith({
+      where: { id: 'prod-1' },
+      data: { stock: { increment: 2 } },
+    });
+  });
+
+  it("ne restaure RIEN si la commande n'est plus annulable (déjà annulée/payée)", async () => {
+    const cancelTx = mockCancelTx(0);
+
+    await expect(cancelOrderAndRestock('order-1')).resolves.toBe(false);
+    expect(cancelTx.product.update).not.toHaveBeenCalled();
   });
 });
 

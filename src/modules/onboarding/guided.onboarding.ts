@@ -6,8 +6,12 @@
  * réponses numérotées (1️⃣, 2️⃣...) — aucune saisie libre difficile.
  *
  * Déclencheur : le message « ACTIVER » envoyé au numéro AfriBot.
- * Garde-fou : si le bot est DÉJÀ configuré, l'onboarding est refusé sauf pour
- * le numéro du commerçant lui-même (anti-détournement par un client).
+ * GARDE-FOU (anti-détournement des paiements) : SEUL le numéro du commerçant
+ * (MERCHANT_PHONE du .env) peut configurer le bot — à CHAQUE étape (start,
+ * handle, finish), même tant que le bot n'est pas encore configuré. Sans
+ * MERCHANT_PHONE, l'onboarding WhatsApp est désactivé (dashboard uniquement).
+ * Sinon n'importe quel client tapant « ACTIVER » pourrait remplacer les
+ * numéros Wave/Orange et détourner les paiements.
  *
  * Les étapes sont persistées dans la session Redis (états ONBOARDING_*), donc
  * survivent à un redémarrage ; « annuler » permet de sortir à tout moment.
@@ -22,6 +26,7 @@ import {
   sessionManager,
   type OnboardingDraft,
 } from '../../shared/session';
+import { normalizePhone, redactPhone, samePhone } from '../../shared/phone';
 import { createLivreur } from '../delivery/delivery.service';
 
 /** Heures proposées pour l'ouverture (1️⃣ → 4️⃣). */
@@ -29,20 +34,45 @@ const OPEN_HOUR_CHOICES: Record<string, number> = { '1': 6, '2': 7, '3': 8, '4':
 /** Heures proposées pour la fermeture (1️⃣ → 4️⃣). */
 const CLOSE_HOUR_CHOICES: Record<string, number> = { '1': 17, '2': 18, '3': 19, '4': 20 };
 
+/**
+ * Lecture d'un choix numéroté SANS remonter la chaîne de prototypes : une saisie
+ * comme « constructor » ou « __proto__ » ne doit jamais être prise pour un choix.
+ */
+function pickChoice(choices: Record<string, number>, input: string): number | undefined {
+  return Object.prototype.hasOwnProperty.call(choices, input) ? choices[input] : undefined;
+}
+
 /** Le numéro tape-t-il actuellement l'onboarding ? (utilisé par le router) */
 export function isOnboardingState(state: ConversationStateEnum): boolean {
   return state.startsWith('ONBOARDING');
 }
 
-/** Démarre l'onboarding (message « ACTIVER ») ou refuse si déjà configuré. */
-export async function start(phone: string): Promise<void> {
+/**
+ * Seul le numéro du commerçant (MERCHANT_PHONE) peut configurer le bot.
+ * Faux si MERCHANT_PHONE est absent (onboarding WhatsApp désactivé).
+ */
+export function isOnboardingAuthorized(phone: string): boolean {
+  return samePhone(phone, config.merchant.phone);
+}
+
+/** Refus poli + sortie de l'état ONBOARDING (numéro non autorisé). */
+async function refuseOnboarding(phone: string): Promise<void> {
+  logger.warn(`Onboarding refusé pour ${redactPhone(phone)} (numéro non autorisé)`);
+  await sessionManager.updateSession(phone, { onboarding: undefined });
+  await sessionManager.setState(phone, ConversationStateEnum.IDLE);
   const alreadyConfigured = await configService.isConfigured(SINGLE_TENANT_MERCHANT_ID);
-  const merchantPhone = config.merchant.phone;
-  if (alreadyConfigured && phone !== merchantPhone) {
-    await messageSender.sendText(
-      phone,
-      'ℹ️ Ce bot est déjà configuré.\nTapez *aide* pour parler à un agent humain.',
-    );
+  await messageSender.sendText(
+    phone,
+    alreadyConfigured
+      ? 'ℹ️ Ce bot est déjà configuré.\nTapez *aide* pour parler à un agent humain.'
+      : 'ℹ️ Seul le numéro du commerçant peut configurer ce bot.\nTapez *aide* pour parler à un agent humain.',
+  );
+}
+
+/** Démarre l'onboarding (message « ACTIVER ») — réservé au numéro du commerçant. */
+export async function start(phone: string): Promise<void> {
+  if (!isOnboardingAuthorized(phone)) {
+    await refuseOnboarding(phone);
     return;
   }
 
@@ -68,12 +98,21 @@ export async function start(phone: string): Promise<void> {
 
 /** Point d'entrée : traite tout message d'un numéro en cours d'onboarding. */
 export async function handle(phone: string, message: string): Promise<void> {
+  // Revérifié à CHAQUE message : une session ONBOARDING_* ouverte par un autre
+  // numéro (ou avant un changement de MERCHANT_PHONE) ne doit rien écrire.
+  if (!isOnboardingAuthorized(phone)) {
+    await refuseOnboarding(phone);
+    return;
+  }
+
   const session = await sessionManager.getSession(phone);
   const draft = session.onboarding ?? {};
 
   // Sortie volontaire à tout moment
   const normalized = message.trim().toLowerCase();
-  if (normalized === 'annuler' || normalized === 'cancel') {
+  // Ponctuation ignorée pour l'annulation (« annuler ! », « Cancel. »)
+  const cancelWord = normalized.replace(/[^\p{L}\p{N}]/gu, '');
+  if (cancelWord === 'annuler' || cancelWord === 'cancel') {
     await sessionManager.updateSession(phone, { onboarding: undefined });
     await sessionManager.setState(phone, ConversationStateEnum.IDLE);
     await messageSender.sendText(phone, '👍 Configuration annulée. Tapez *ACTIVER* pour reprendre.');
@@ -143,7 +182,7 @@ async function handleOpenHour(phone: string, input: string, draft: OnboardingDra
     return;
   }
 
-  const choice = OPEN_HOUR_CHOICES[input];
+  const choice = pickChoice(OPEN_HOUR_CHOICES, input);
   const free = /^\d{1,2}$/.test(input) ? Number(input) : undefined;
   const openHour = choice ?? (free !== undefined && free >= 0 && free <= 23 ? free : undefined);
   if (openHour === undefined) {
@@ -182,7 +221,7 @@ async function handleCloseHour(phone: string, input: string, draft: OnboardingDr
     return;
   }
 
-  const choice = CLOSE_HOUR_CHOICES[input];
+  const choice = pickChoice(CLOSE_HOUR_CHOICES, input);
   const free = /^\d{1,2}$/.test(input) ? Number(input) : undefined;
   const closeHour = choice ?? (free !== undefined && free >= 0 && free <= 24 ? free : undefined);
 
@@ -246,7 +285,7 @@ async function handlePayment(phone: string, input: string, draft: OnboardingDraf
 
 /** Étape 4bis : numéro Wave/Orange du commerçant (MODE B). */
 async function handleWaveNumber(phone: string, input: string, draft: OnboardingDraft): Promise<void> {
-  const digits = normalizePhoneInput(input);
+  const digits = normalizePhone(input);
   if (digits.length < 8 || digits.length > 15) {
     await messageSender.sendText(
       phone,
@@ -257,7 +296,9 @@ async function handleWaveNumber(phone: string, input: string, draft: OnboardingD
 
   await sessionManager.updateSession(phone, {
     state: ConversationStateEnum.ONBOARDING_LIVREUR,
-    onboarding: { ...draft, waveNumber: digits, orangeNumber: digits },
+    // Orange Money : numéro distinct, à renseigner depuis le tableau de bord. On ne
+    // recopie JAMAIS le numéro Wave ici : un client paierait un numéro non inscrit chez Orange.
+    onboarding: { ...draft, waveNumber: digits },
   });
 
   await askLivreur(phone);
@@ -289,7 +330,7 @@ async function handleLivreurChoice(phone: string, input: string, draft: Onboardi
 
 /** Étape 5bis : numéro du livreur → création + message de bienvenue. */
 async function handleLivreurPhone(phone: string, input: string, draft: OnboardingDraft): Promise<void> {
-  const digits = normalizePhoneInput(input);
+  const digits = normalizePhone(input);
   if (digits.length < 8 || digits.length > 15) {
     await messageSender.sendText(
       phone,
@@ -323,6 +364,16 @@ async function askLivreur(phone: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 async function finish(phone: string, draft: OnboardingDraft): Promise<void> {
+  // Dernier verrou avant l'écriture des numéros de paiement : autorisation
+  // revérifiée, et état de configuration relu (journalisé si écrasement).
+  if (!isOnboardingAuthorized(phone)) {
+    await refuseOnboarding(phone);
+    return;
+  }
+  if (await configService.isConfigured(SINGLE_TENANT_MERCHANT_ID)) {
+    logger.warn(`Onboarding : reconfiguration par le commerçant ${redactPhone(phone)} (config existante remplacée)`);
+  }
+
   const deliveryEnabled = draft.livreurChoice !== 3;
 
   await ensureMerchant();
@@ -358,7 +409,7 @@ async function finish(phone: string, draft: OnboardingDraft): Promise<void> {
       );
     } catch (err) {
       // Numéro déjà utilisé (ex : le commerçant livre lui-même) → non bloquant
-      logger.warn(`Onboarding : création livreur ${draft.livreurPhone} échouée : ${String(err)}`);
+      logger.warn(`Onboarding : création livreur ${redactPhone(draft.livreurPhone)} échouée : ${String(err)}`);
       await messageSender.sendText(
         phone,
         '⚠️ Le numéro du livreur est déjà enregistré — il reste actif.',
@@ -384,10 +435,5 @@ async function finish(phone: string, draft: OnboardingDraft): Promise<void> {
       "Pour de l'aide : tapez AIDE",
     ].join('\n'),
   );
-  logger.info(`Onboarding terminé pour ${phone} (commerce : ${draft.businessName ?? '?'})`);
-}
-
-/** Chiffres uniquement (retire « + », espaces, tirets). */
-function normalizePhoneInput(input: string): string {
-  return input.replace(/\D/g, '');
+  logger.info(`Onboarding terminé pour ${redactPhone(phone)} (commerce : ${draft.businessName ?? '?'})`);
 }

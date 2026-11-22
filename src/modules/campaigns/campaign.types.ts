@@ -24,8 +24,22 @@ export type QualityRating = 'GREEN' | 'YELLOW' | 'RED';
 /** Segments de ciblage (dérivés de ConversationLog + Order). */
 export type TargetSegment = 'ALL' | 'ACTIVE_30' | 'ACTIVE_90' | 'DORMANT' | 'NEW';
 
-/** Statut d'envoi d'un contact au sein d'une campagne. */
-export type CampaignContactStatus = 'PENDING' | 'SENT' | 'DELIVERED' | 'READ' | 'REPLIED' | 'BLOCKED';
+/**
+ * Statut d'envoi d'un contact au sein d'une campagne.
+ *  - SENDING   : verrou transitoire pendant l'appel Evolution (anti double envoi) ;
+ *  - SKIPPED   : refusé par un garde-fou Meta (hors fenêtre 24 h, contenu…) ;
+ *  - OPTED_OUT : le contact a répondu STOP entre le ciblage et l'envoi.
+ */
+export type CampaignContactStatus =
+  | 'PENDING'
+  | 'SENDING'
+  | 'SENT'
+  | 'DELIVERED'
+  | 'READ'
+  | 'REPLIED'
+  | 'BLOCKED'
+  | 'SKIPPED'
+  | 'OPTED_OUT';
 
 /** Tiers Meta de messagerie — déterminent les limites d'envoi. */
 export type MessagingTier = 'TIER_0' | 'TIER_1' | 'TIER_2';
@@ -39,6 +53,9 @@ export interface Campaign {
   status: CampaignStatus;
   templateKey: string;
   templateParams: string;
+  /** Nom d'un template Meta APPROUVÉ — null = campagne limitée à la fenêtre 24 h. */
+  metaTemplateName: string | null;
+  metaTemplateLanguage: string;
   targetSegment: TargetSegment;
   scheduledAt: Date | null;
   sentAt: Date | null;
@@ -72,7 +89,11 @@ export interface QualityCheck {
 export interface SendResult {
   sent: number;
   blocked: number;
+  /** Refusés par un garde-fou Meta (fenêtre 24 h, contenu) ou désinscrits. */
+  skipped: number;
   paused: boolean;
+  /** true si plus aucun contact PENDING (campagne COMPLETED). */
+  completed: boolean;
   reason: string | null;
 }
 
@@ -84,12 +105,25 @@ export interface CTWAWebhook {
   sourceId?: string | undefined;
 }
 
-/** Webhook Meta de statut de message (sent / delivered / read). */
+/**
+ * Accusé de statut d'un message sortant (événement Evolution `messages.update`).
+ *  - SENT      : accepté par WhatsApp (SERVER_ACK) — déjà acquis à l'envoi, sans effet ;
+ *  - DELIVERED : délivré sur l'appareil du client ;
+ *  - READ      : lu (ou lecture d'un vocal / média : PLAYED) ;
+ *  - FAILED    : échec de livraison — seulement journalisé (le blockRate reste
+ *                alimenté par les erreurs d'envoi, jamais déduit des statuts).
+ */
+export type MessageDeliveryStatus = 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
+
+/** Statut de message à appliquer : le contact est retrouvé par `messageId` (wamid). */
 export interface MessageStatusWebhook {
-  phoneNumber: string;
-  campaignId: string;
-  status: 'SENT' | 'DELIVERED' | 'READ' | 'BLOCKED';
+  /** Identifiant du message WhatsApp (`CampaignContact.wamid`). */
+  messageId: string;
+  status: MessageDeliveryStatus;
 }
+
+/** Issue du traitement d'un statut (journalisation / tests). */
+export type StatusWebhookOutcome = 'ADVANCED' | 'UNCHANGED' | 'UNKNOWN_MESSAGE' | 'FAILURE_LOGGED';
 
 /** DTO de création d'une campagne (POST /api/campaigns). */
 export interface CreateCampaignDto {
@@ -97,9 +131,18 @@ export interface CreateCampaignDto {
   type: CampaignType;
   templateKey: string;
   templateParams?: string | undefined;
+  /** Nom d'un template Meta APPROUVÉ (obligatoire pour cibler hors fenêtre 24 h). */
+  metaTemplateName?: string | undefined;
+  metaTemplateLanguage?: string | undefined;
   targetSegment: TargetSegment;
   scheduledAt?: Date | undefined;
 }
+
+/** Résultat de création : la campagne, ou le motif du refus (400). */
+export type CreateCampaignResult = { ok: true; campaign: Campaign } | { ok: false; error: string };
+
+/** Résultat de la prise en charge atomique d'un envoi (anti double clic). */
+export type ClaimResult = { ok: true; campaign: Campaign } | { ok: false; status: 404 | 409; error: string };
 
 /** Ligne de l'historique des campagnes (dashboard). */
 export interface CampaignListItem extends Campaign {

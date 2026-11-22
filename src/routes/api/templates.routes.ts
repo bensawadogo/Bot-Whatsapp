@@ -23,10 +23,11 @@ templatesRouter.use(authMiddleware);
 
 /** Soumet un template unique à l'API Meta Graph. */
 async function submitTemplate(template: MessageTemplate): Promise<{ name: string; ok: boolean; detail: string }> {
-  // Token prioritaire : celui stocké en base (dashboard), sinon le .env
+  // Jeton prioritaire : celui stocké en base (dashboard), sinon META_ACCESS_TOKEN (.env).
+  // JAMAIS le secret HMAC du webhook : il ne doit pas être envoyé à l'API Graph.
   const cfg = await configService.getConfig(SINGLE_TENANT_MERCHANT_ID);
-  const token = cfg.waAccessToken ?? config.evolution.waBusinessTokenWebhook;
-  const phoneNumberId = cfg.waPhoneNumberId;
+  const token = cfg.waAccessToken ?? config.meta.accessToken;
+  const phoneNumberId = cfg.waPhoneNumberId ?? config.meta.phoneNumberId;
 
   if (!token || !phoneNumberId) {
     return {
