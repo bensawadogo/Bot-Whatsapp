@@ -70,12 +70,12 @@ stock sont fermés. Il reste de la dette de structure (gros fichiers) et quelque
 
 | ID | Sujet | Sévérité | Détail |
 |----|-------|----------|--------|
-| R1 | **Exposition nginx** | P1 (déploiement) | **Corrigé dans le dépôt, à déployer et à tester** : `/evolution/` (sauf le callback Meta `/evolution/webhook/meta`) et l'éditeur `/n8n/` (sauf `/n8n/webhook/`) passent derrière `nginx/admin-allowlist.conf` (refus par défaut). **Il faut y ajouter votre IP avant le déploiement**, sinon l'accès à ces deux interfaces est coupé. `/chatwoot/` reste public (les agents s'y connectent). La syntaxe n'a pas pu être validée (pas de Docker sur la machine d'audit) : lancer `nginx -t` avant le rechargement. Hypothèse non vérifiée : l'URL de callback configurée chez Meta est bien `/evolution/webhook/meta`. |
+| R1 | **Exposition nginx** | P1 (déploiement) | **Corrigé et testé sur un vrai nginx** (`npm run test:nginx`) : `nginx -t` OK ; `/evolution/` (sauf le callback Meta `/evolution/webhook/meta`) et l'éditeur `/n8n/` (sauf `/n8n/webhook/`) répondent **403** à une IP non listée dans `nginx/admin-allowlist.conf` et **200** à une IP listée ; les routes publiques et la réécriture des chemins sont vérifiées. **Il faut y ajouter votre IP avant le déploiement**, sinon l'accès à ces deux interfaces est coupé. Si nginx est derrière un autre proxy (Cloudflare, load balancer), il verra l'IP du proxy : il faudra alors `real_ip`. Hypothèse non vérifiée : l'URL de callback configurée chez Meta est bien `/evolution/webhook/meta`. |
 | R2 | **Secrets `.env`** | P1 | Le code impose déjà `JWT_SECRET` ≥ 32 caractères et compare le mot de passe via bcrypt ; il **avertit désormais au démarrage en production** si `DASHBOARD_ADMIN_PASSWORD` est en clair (test `tests/auth.password.test.ts`). Reste à faire par le propriétaire (le fichier `.env` n'a pas été ouvert) : un `JWT_SECRET` réellement aléatoire et un hash bcrypt à la place du mot de passe. |
 | R7 | Taille des fichiers | P3 | Restent un peu au-dessus de 400 lignes : `guided.onboarding.ts` (~430, une seule machine à états ; `finish` dépend du garde d'autorisation, le sortir créerait un import circulaire) et `delivery.service.ts` (405). Cohérents : à découper seulement si on les modifie. |
-| R11 | Tests sur vraie base | P3 | Les tests d'intégration utilisent des **fakes en mémoire** : ils prouvent le câblage et la logique entre modules, pas la syntaxe SQL réelle, les index ni les verrous. Les requêtes SQL brutes (ciblage des campagnes, expiration) et les migrations n'ont jamais tourné sur PostgreSQL. À faire avec une base jetable (Docker) : `docker-compose.test.yml` + les mêmes scénarios contre Prisma réel. Peu couverts : `index.ts` (écoute HTTP, 0 %), `payment.module.ts` (77 %), `campaign.ctwa.ts` (78 %). |
+| R11 | Tests sur vraie base | Fait | **79 tests sur un vrai PostgreSQL 16 + Redis 7** (`npm run test:db`, conteneurs jetables `docker-compose.test.yml`) : transactions et rollback, course sur le dernier stock, compare-and-set des paiements, contrainte d'unicité, SET NX Redis, parcours bot complet avec webhooks signés, dashboard, statistiques en SQL brut, **ciblage des campagnes** (opt-out STOP, fenêtre 24 h, segments, curseur, 3 000 contacts) et **envoi des campagnes** (prise en charge atomique, aucun double envoi). Les 7 migrations s'appliquent sans dérive avec `schema.prisma`, et la conversion `Float → Int` a été jouée sur des données existantes. **Un défaut réel a été trouvé et corrigé** : `ensureDirectPayment` n'était pas sûr en concurrence (doublons ou violation d'unicité) → verrou de ligne. Les garde-fous du ciblage ont été vérifiés par mutation. Peu couverts en test normal : `index.ts` (écoute HTTP, 0 %), `payment.module.ts` (77 %). |
 | R12 | Hygiène | P3 | Hook pré-commit fourni mais **non activé** : lancer `npm run hooks:install`. Les fichiers de travail peuvent encore contenir des fins de ligne CRLF (le dépôt est normalisé en LF à la validation). |
-| R13 | `zod` 3 (alerte `npm audit`) | P3 | Consommation mémoire sur des collections démesurées ; corrigé seulement en `zod` 4 (changement majeur à migrer et tester). Risque borné : `express.json` est limité à 1 Mo. À traiter lors d'une montée de version planifiée. |
+| R13 | `zod` 3 (alerte `npm audit`) | Fait | Migré vers `zod` 4.6.7 (une seule modification : `errorMap` → `error` dans `src/config/env.ts`). `npm audit` : **0 vulnérabilité**. Tous les tests passent, y compris les 79 sur vraie base. |
 
 ## Charge estimée résiduelle
 
@@ -89,14 +89,16 @@ R1 + R2 : ~0,5 jour (décisions + configuration). R11 (tests d'intégration sur 
 - Limite connue de `url.guard.ts` : il filtre le nom d'hôte / l'IP littérale. Un nom DNS public qui résout vers une IP privée (DNS rebinding) n'est pas détecté : il faut en complément un filtre réseau côté Evolution API (voir R1).
 - Non retenu : contrôle `iss`/`aud` du JWT (invaliderait tous les tokens pour un gain faible avec un seul secret et un seul commerçant) et compression d'image à l'upload (aucun endpoint d'upload : les images sont des URL).
 - **R6 non vérifié en production** : les formes de payload `messages.update` acceptées (`keyId` / `key.id` / `messageId`, statuts `DELIVERY_ACK` / `READ` / …) viennent de la documentation Evolution, et on suppose que l'identifiant renvoyé à l'envoi (`key.id` ou `messages[0].id`) est identique au `keyId` des accusés. Si ce n'est pas le cas, les compteurs « délivré / lu » resteront à zéro (sans erreur). À confirmer avec un vrai événement avant de se fier aux taux ; les messages envoyés avant la migration n'ont pas de `wamid` et ne seront jamais comptés. Les échecs de livraison sont seulement journalisés : `blockRate` n'est alimenté que par les erreurs d'envoi.
-- Non testé en conditions réelles : aucun test n'a tourné contre PostgreSQL, Redis ni les API fournisseurs (tout est mocké). Les migrations `20261109000000_campaign_optout_fcfa` et la conversion `Float → Int` doivent être **jouées d'abord sur une copie de la base**.
+- **Non testé en conditions réelles** : l'API Evolution, les API fournisseurs de paiement (CinetPay, FedaPay, PawaPay) et l'envoi WhatsApp réel restent simulés. PostgreSQL, Redis, les migrations et nginx, eux, sont testés pour de vrai (voir R1, R11). Les migrations doivent quand même être jouées sur une **copie de la base de production** avant le déploiement (données réelles, volumes).
 
-## Validation (22/11/2026, après le dernier cycle)
+## Validation (26/11/2026, après le dernier cycle)
 
 ```text
 npm run typecheck   → OK (tsc --noEmit, 0 erreur)
 npm run lint        → OK (eslint src, 0 erreur)
-npx prisma validate → OK
-npm test            → 71 suites, 1 459 tests, 0 échec — couverture 94,9 % lignes / 84,6 % branches (seuil jest respecté)
-npm audit --omit=dev → 1 vulnérabilité (zod 3, voir R13) au lieu de 8
+npx prisma validate → OK ; migrate deploy + migrate diff : 7 migrations, 0 dérive
+npm test            → 71 suites, 1 460 tests, 0 échec — couverture 94,2 % instr. / 84,6 % branches / 91,5 % fonctions / 94,9 % lignes
+npm run test:db     → 4 suites, 79 tests, 0 échec (PostgreSQL 16 + Redis 7 réels, 2 passages identiques)
+npm run test:nginx  → nginx -t OK, allowlist admin (403/200) et routes publiques conformes
+npm audit           → 0 vulnérabilité
 ```

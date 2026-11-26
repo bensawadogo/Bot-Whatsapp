@@ -6,7 +6,8 @@ module.exports = {
   setupFiles: ['<rootDir>/tests/setup.ts'],
   testMatch: ['**/tests/**/*.test.ts'],
   // Les worktrees d'agents (.kilo/) dupliquent le depot : ne jamais les executer
-  testPathIgnorePatterns: ['/node_modules/', '/\\.kilo/', '/dist/'],
+  // tests/db : vraie base (npm run test:db), jamais dans `npm test`
+  testPathIgnorePatterns: ['/node_modules/', '/\\.kilo/', '/dist/', '/tests/db/'],
   modulePathIgnorePatterns: ['<rootDir>/\\.kilo/', '<rootDir>/dist/'],
   collectCoverageFrom: ['src/**/*.ts'],
   // Plancher anti-régression (mesuré le 22/11/2026 : 94 % lignes / 85 % branches / 91 % fonctions).

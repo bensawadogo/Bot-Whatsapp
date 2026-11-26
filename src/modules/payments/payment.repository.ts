@@ -166,15 +166,29 @@ export async function setPaymentMetadata(
  * transaction du client ne peut pas être rattaché et VALIDER est impossible.
  */
 export async function ensureDirectPayment(order: Order): Promise<PaymentRecord> {
-  const existing = await findPendingByOrder(order.id, PaymentProvider.DIRECT);
-  if (existing) return existing;
-  return createPaymentRecord({
-    orderId: order.id,
-    provider: PaymentProvider.DIRECT,
-    transactionId: `DIRECT-${order.id}-${Date.now()}`,
-    amount: order.total,
-    currency: 'XOF',
-    status: PaymentStatus.PENDING,
+  // Lecture + création sous VERROU DE LIGNE de la commande : deux messages
+  // simultanés du client (double envoi du code) se sérialisent et le second
+  // retrouve le PENDING créé par le premier. Sans verrou (« find puis create »),
+  // détecté sur un vrai PostgreSQL : doublons de PENDING, ou violation de
+  // l'unicité du transactionId si les deux tombent dans la même milliseconde.
+  return prisma.$transaction(async (tx) => {
+    await tx.order.updateMany({ where: { id: order.id }, data: { updatedAt: new Date() } });
+    const existing = await tx.payment.findFirst({
+      where: { orderId: order.id, status: PaymentStatus.PENDING, provider: PaymentProvider.DIRECT },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (existing) return toRecord(existing);
+    const created = await tx.payment.create({
+      data: {
+        orderId: order.id,
+        provider: PaymentProvider.DIRECT,
+        transactionId: `DIRECT-${order.id}-${Date.now()}`,
+        amount: order.total,
+        currency: 'XOF',
+        status: PaymentStatus.PENDING,
+      },
+    });
+    return toRecord(created);
   });
 }
 

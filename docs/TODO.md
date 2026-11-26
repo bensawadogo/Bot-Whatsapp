@@ -156,10 +156,10 @@ Ce fichier est le backlog de référence du projet AfriBot. Chaque tâche est su
 
 ### À faire (par priorité)
 
-- [ ] **R1 (P1, déploiement)** `/evolution/` et l'éditeur `/n8n/` sont restreints par `nginx/admin-allowlist.conf` (refus par défaut ; callback Meta et `/n8n/webhook/` laissés ouverts). **Avant déploiement** : y ajouter votre IP, lancer `nginx -t`, vérifier que le callback Meta est bien `/evolution/webhook/meta`, puis tester la réception d'un message. `/chatwoot/` reste public.
+- [ ] **R1 (P1, déploiement)** La config nginx est **validée sur un vrai nginx** (`npm run test:nginx` : syntaxe, 403 pour une IP inconnue, 200 pour une IP listée, routes publiques OK). **Avant déploiement** : ajouter votre IP dans `nginx/admin-allowlist.conf`, recharger nginx, vérifier que le callback Meta est bien `/evolution/webhook/meta`, puis tester la réception d'un message. `/chatwoot/` reste public. Derrière Cloudflare/un load balancer : configurer `real_ip`.
 - [ ] **R2 (P1)** Vérifier `.env` : `JWT_SECRET` long et aléatoire ; mot de passe admin dashboard = **hash bcrypt**. *À faire par le propriétaire.*
-- [ ] **Migrations** : jouer `20261109000000_campaign_optout_fcfa` (et la conversion `Float → Int`) sur une **copie** de la base avant la production.
-- [ ] R11 (P3) Rejouer les scénarios de `tests/integration/` contre une base PostgreSQL/Redis jetable (SQL brut du ciblage et de l'expiration, migrations). Les tests actuels utilisent des fakes en mémoire (`npm run test:integration`).
+- [x] **Migrations** : les 7 migrations s'appliquent sur un vrai PostgreSQL sans dérive avec `schema.prisma` ; la conversion `Float → Int` a été jouée sur des données existantes (arrondi au pair de PostgreSQL). *Reste à rejouer sur une copie de la base de production.*
+- [x] R11 Tests sur vraie base : `npm run test:db` (79 tests, PostgreSQL 16 + Redis 7 jetables) ; défaut `ensureDirectPayment` (concurrence) trouvé et corrigé ; R13 `zod` 4 migré, `npm audit` à 0.
 - [ ] **Après déploiement** : relever un vrai événement `messages.update` d'Evolution et vérifier que `wamid` et `keyId` coïncident (sinon les compteurs délivré/lu restent à 0).
 - [ ] R7 (P3) Fichiers restants > 400 lignes (`payment.service`, `meta.compliance`, `guided.onboarding`, `delivery.service`) : à découper seulement lors d'une modification.
 - [ ] R12 (P3) Activer le hook (`npm run hooks:install`) ; mettre à jour `.agents/dette-technique.md`.

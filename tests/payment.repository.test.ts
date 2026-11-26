@@ -11,6 +11,7 @@ const mockPayment = {
   count: jest.fn(),
 };
 const mockOrderUpdate = jest.fn();
+const mockOrderUpdateMany = jest.fn();
 
 jest.mock('../src/config/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
@@ -25,7 +26,16 @@ jest.mock('../src/config/database', () => ({
       findFirst: (...a: unknown[]): unknown => mockPayment.findFirst(...a),
       count: (...a: unknown[]): unknown => mockPayment.count(...a),
     },
-    order: { update: (...a: unknown[]): unknown => mockOrderUpdate(...a) },
+    order: {
+      update: (...a: unknown[]): unknown => mockOrderUpdate(...a),
+      updateMany: (...a: unknown[]): unknown => mockOrderUpdateMany(...a),
+    },
+    // Transaction interactive : le client transactionnel expose les mêmes délégués.
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> =>
+      fn({
+        payment: { findFirst: (...a: unknown[]): unknown => mockPayment.findFirst(...a), create: (...a: unknown[]): unknown => mockPayment.create(...a) },
+        order: { updateMany: (...a: unknown[]): unknown => mockOrderUpdateMany(...a) },
+      }),
   },
 }));
 
@@ -70,6 +80,7 @@ const ORDER: Order = {
 beforeEach(() => {
   for (const fn of Object.values(mockPayment)) fn.mockReset();
   mockOrderUpdate.mockReset();
+  mockOrderUpdateMany.mockReset().mockResolvedValue({ count: 1 });
 });
 
 describe('redactId', () => {
@@ -201,6 +212,18 @@ describe('ensureDirectPayment (MODE B)', () => {
 
     expect(record.provider).toBe('DIRECT');
     expect(mockPayment.create).not.toHaveBeenCalled();
+  });
+
+  it('verrouille la ligne de la commande AVANT de lire (sérialise les envois simultanés du client)', async () => {
+    const order: string[] = [];
+    mockOrderUpdateMany.mockImplementation(async () => { order.push('lock'); return { count: 1 }; });
+    mockPayment.findFirst.mockImplementation(async () => { order.push('read'); return null; });
+    mockPayment.create.mockImplementation(async ({ data }: { data: Record<string, unknown> }) => { order.push('create'); return { id: 'p', ...data }; });
+
+    await ensureDirectPayment(ORDER);
+
+    expect(order).toEqual(['lock', 'read', 'create']);
+    expect(mockOrderUpdateMany).toHaveBeenCalledWith({ where: { id: ORDER.id }, data: { updatedAt: expect.any(Date) } });
   });
 
   it('en crée un sinon, au montant de la commande', async () => {

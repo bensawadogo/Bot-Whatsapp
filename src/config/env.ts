@@ -53,11 +53,9 @@ const evolutionSchema = z.object({
   EVOLUTION_INSTANCE_NAME: z.string().min(1, "EVOLUTION_INSTANCE_NAME est obligatoire"),
   // RÈGLE ABSOLUE : uniquement la Cloud API Meta officielle, jamais Baileys
   INTEGRATION: z.literal("WHATSAPP-BUSINESS", {
-    errorMap: () => ({
-      message:
-        "INTEGRATION doit valoir WHATSAPP-BUSINESS (Cloud API Meta officiel). " +
-        "Baileys est interdit : risque de bannissement du numéro.",
-    }),
+    error:
+      "INTEGRATION doit valoir WHATSAPP-BUSINESS (Cloud API Meta officiel). " +
+      "Baileys est interdit : risque de bannissement du numéro.",
   }),
   WA_BUSINESS_TOKEN_WEBHOOK: z.string().min(1, "WA_BUSINESS_TOKEN_WEBHOOK est obligatoire"),
   WA_BUSINESS_URL: z.string().url().default("https://graph.facebook.com"),
