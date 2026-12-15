@@ -194,56 +194,9 @@ export async function runCampaignBatch(campaign: Campaign): Promise<SendResult> 
     });
     if (batch.length === 0) break;
 
-    for (const { phoneNumber: phone } of batch) {
-      // Verrou par contact (PENDING → SENDING) : même si deux lots se
-      // chevauchent (pause puis reprise rapide), un numéro ne reçoit qu'un envoi.
-      const locked = await prisma.campaignContact.updateMany({
-        where: { campaignId, phoneNumber: phone, status: 'PENDING' },
-        data: { status: 'SENDING' },
-      });
-      if (locked.count !== 1) continue;
-
-      if (await isMarketingOptedOut(phone)) {
-        await markContact(campaignId, phone, 'OPTED_OUT');
-        result.skipped += 1;
-        continue;
-      }
-
-      try {
-        const outcome = useTemplate
-          ? await messageSender.sendTemplateTracked(phone, buildTemplateMessage(campaign, params))
-          : await messageSender.trySendTextTracked(phone, body);
-        if (outcome.delivered) {
-          await markContact(campaignId, phone, 'SENT', outcome.messageId);
-          await prisma.campaign.update({ where: { id: campaignId }, data: { totalSent: { increment: 1 } } });
-          result.sent += 1;
-          budget -= 1;
-        } else {
-          // Refus d'un garde-fou Meta (hors fenêtre, contenu) : pas un blocage client
-          await markContact(campaignId, phone, 'SKIPPED');
-          result.skipped += 1;
-        }
-      } catch (err) {
-        result.blocked += 1;
-        budget -= 1;
-        logger.warn(`Envoi campagne impossible vers ${redactPhone(phone)} : ${String(err)}`);
-        await markContact(campaignId, phone, 'BLOCKED');
-      }
-
-      // RÈGLE META 4 : blockRate > seuil → pause immédiate + alerte.
-      const attempts = result.sent + result.blocked;
-      if (attempts >= STATUS_CHECK_EVERY) {
-        const rate = (result.blocked / attempts) * 100;
-        if (rate > maxBlockRate()) {
-          await pauseCampaign(campaignId, `${rate.toFixed(1)} % de blocage (seuil ${maxBlockRate()} %) — pause automatique`);
-          await saveBlockRate(campaignId);
-          return { ...result, paused: true, reason: `BlockRate ${rate.toFixed(1)} %` };
-        }
-      }
-
-      // Pause entre chaque message — pas de spike de débit.
-      await sleep(SEND_PAUSE_MS);
-    }
+    const spent = await sendPacket(campaign, batch.map((row) => row.phoneNumber), { useTemplate, params, body }, result);
+    if (spent === null) return result;
+    budget -= spent;
   }
 
   await saveBlockRate(campaignId);
@@ -261,6 +214,100 @@ export async function runCampaignBatch(campaign: Campaign): Promise<SendResult> 
     `Campagne « ${campaign.name} » : ${result.sent} envoyés, ${result.blocked} bloqués, ${result.skipped} ignorés`,
   );
   return result;
+}
+
+/** Contenu d'un envoi de lot (template Meta hors fenêtre ou texte rendu). */
+interface SendPayload {
+  useTemplate: boolean;
+  params: string[];
+  body: string;
+}
+
+/** Issue d'un envoi à un contact ('LOCKED' : déjà pris par un autre lot). */
+type ContactOutcome = 'LOCKED' | 'OPTED_OUT' | 'SENT' | 'SKIPPED' | 'BLOCKED';
+
+/**
+ * Envoi à UN contact : verrou PENDING → SENDING (même si deux lots se
+ * chevauchent, un numéro ne reçoit qu'un envoi), opt-out, envoi, marquage.
+ */
+async function sendToContact(campaign: Campaign, phone: string, payload: SendPayload): Promise<ContactOutcome> {
+  const campaignId = campaign.id;
+  const locked = await prisma.campaignContact.updateMany({
+    where: { campaignId, phoneNumber: phone, status: 'PENDING' },
+    data: { status: 'SENDING' },
+  });
+  if (locked.count !== 1) return 'LOCKED';
+
+  if (await isMarketingOptedOut(phone)) {
+    await markContact(campaignId, phone, 'OPTED_OUT');
+    return 'OPTED_OUT';
+  }
+
+  try {
+    const outcome = payload.useTemplate
+      ? await messageSender.sendTemplateTracked(phone, buildTemplateMessage(campaign, payload.params))
+      : await messageSender.trySendTextTracked(phone, payload.body);
+    if (!outcome.delivered) {
+      // Refus d'un garde-fou Meta (hors fenêtre, contenu) : pas un blocage client
+      await markContact(campaignId, phone, 'SKIPPED');
+      return 'SKIPPED';
+    }
+    await markContact(campaignId, phone, 'SENT', outcome.messageId);
+    await prisma.campaign.update({ where: { id: campaignId }, data: { totalSent: { increment: 1 } } });
+    return 'SENT';
+  } catch (err) {
+    logger.warn(`Envoi campagne impossible vers ${redactPhone(phone)} : ${String(err)}`);
+    await markContact(campaignId, phone, 'BLOCKED');
+    return 'BLOCKED';
+  }
+}
+
+/**
+ * Envoie un paquet de contacts. Retourne le budget horaire consommé, ou null
+ * si la campagne vient d'être pausée (RÈGLE META 4 : blockRate > seuil).
+ */
+async function sendPacket(
+  campaign: Campaign,
+  phones: string[],
+  payload: SendPayload,
+  result: SendResult,
+): Promise<number | null> {
+  let spent = 0;
+  for (const phone of phones) {
+    const outcome = await sendToContact(campaign, phone, payload);
+    if (outcome === 'LOCKED') continue;
+    tally(result, outcome);
+    if (outcome === 'SENT' || outcome === 'BLOCKED') spent += 1;
+    if (outcome === 'OPTED_OUT') continue;
+
+    const rate = exceededBlockRate(result);
+    if (rate !== null) {
+      await pauseCampaign(campaign.id, `${rate.toFixed(1)} % de blocage (seuil ${maxBlockRate()} %) — pause automatique`);
+      await saveBlockRate(campaign.id);
+      result.paused = true;
+      result.reason = `BlockRate ${rate.toFixed(1)} %`;
+      return null;
+    }
+
+    // Pause entre chaque message — pas de spike de débit.
+    await sleep(SEND_PAUSE_MS);
+  }
+  return spent;
+}
+
+/** Reporte l'issue d'un envoi dans les compteurs du lot. */
+function tally(result: SendResult, outcome: Exclude<ContactOutcome, 'LOCKED'>): void {
+  if (outcome === 'SENT') result.sent += 1;
+  else if (outcome === 'BLOCKED') result.blocked += 1;
+  else result.skipped += 1;
+}
+
+/** Taux de blocage (%) du lot s'il dépasse le seuil (après assez d'essais), sinon null. */
+function exceededBlockRate(result: SendResult): number | null {
+  const attempts = result.sent + result.blocked;
+  if (attempts < STATUS_CHECK_EVERY) return null;
+  const rate = (result.blocked / attempts) * 100;
+  return rate > maxBlockRate() ? rate : null;
 }
 
 /** Recalcule le taux de blocage sur l'ensemble de la campagne. */
