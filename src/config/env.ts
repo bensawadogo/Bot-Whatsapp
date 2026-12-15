@@ -220,14 +220,16 @@ validateTimezone(merchantEnv.MERCHANT_TIMEZONE);
 
 const env = parsed.data;
 
+/** Nombre de secondes par unité de durée (« » = secondes). */
+const DURATION_UNIT_SECONDS: Readonly<Record<string, number>> = { d: 86_400, h: 3_600, m: 60, s: 1, "": 1 };
+
 /** « 7d » / « 12h » / « 45m » / « 30s » / « 3600 » → secondes (déjà validé par Zod). */
 function durationToSeconds(value: string): number {
   const match = /^(\d+)([smhd]?)$/.exec(value);
   if (!match) throw new Error(`Durée invalide : ${value}`);
   const amount = Number(match[1]);
   const unit = match[2] ?? "";
-  const factor = unit === "d" ? 86_400 : unit === "h" ? 3_600 : unit === "m" ? 60 : 1;
-  return amount * factor;
+  return amount * (DURATION_UNIT_SECONDS[unit] ?? 1);
 }
 
 export const config = {

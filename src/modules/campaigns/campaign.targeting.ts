@@ -96,11 +96,10 @@ function eligibleQuery(segment: string, inWindowOnly: boolean, now: Date, afterP
  *  - ALL     : tous les contacts opt-in non désinscrits.
  */
 export async function getEligibleContacts(
-  merchantId: string,
+  _merchantId: string, // mono-commerçant (Phase 5b : filtrer par tenant)
   segment: TargetSegment | string,
   options: EligibleContactsOptions = {},
 ): Promise<string[]> {
-  void merchantId; // mono-commerçant (Phase 5b : filtrer par tenant)
   const now = options.now ?? new Date();
   const take = Math.min(5_000, Math.max(1, Math.floor(options.take ?? ELIGIBLE_PAGE_SIZE)));
   const rows = await prisma.$queryRaw<{ phone: string }[]>(Prisma.sql`
@@ -115,11 +114,10 @@ export async function getEligibleContacts(
 
 /** Nombre de contacts éligibles (COUNT SQL — aucun chargement en mémoire). */
 export async function countEligibleContacts(
-  merchantId: string,
+  _merchantId: string,
   segment: TargetSegment | string,
   options: Pick<EligibleContactsOptions, 'inWindowOnly' | 'now'> = {},
 ): Promise<number> {
-  void merchantId;
   const now = options.now ?? new Date();
   const rows = await prisma.$queryRaw<{ count: bigint }[]>(Prisma.sql`
     SELECT COUNT(*)::bigint AS "count"
