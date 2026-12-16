@@ -50,12 +50,13 @@ AfriBot est un bot WhatsApp fonctionnant à 100 % sur la **Cloud API Meta offici
 - ✅ Horaires d'ouverture (message « fermé » automatique, fuseau horaire + plage de nuit)
 - ✅ Onboarding conversationnel guidé
 - ✅ Support voix : disponibilité des providers de transcription (DigiDays primaire, SmilGo fallback) — transcription complète **à venir**
+- ✅ Relais SMS d'un message transactionnel (commande, paiement, livraison) non lu sur WhatsApp après 4 h — un SMS au plus, 160 caractères GSM-7, sans lien ; adaptateurs Africa's Talking et Twilio. **Désactivé par défaut** : l'envoi réel exige un compte **payant** chez un fournisseur SMS (voir [CONFIGURATION.md](./docs/CONFIGURATION.md#section-9--relais-sms-des-messages-non-lus-phase-6))
 
 ### À venir 🔜
 
 - 🔜 Multilingue (wolof, dioula, mooré, haoussa…)
 - 🔜 Automatisations n8n (rapports journalier/hebdo, alertes stock bas, relances 24 h, broadcasts opt-in) — le service est dans la stack, les workflows restent à créer
-- 🔜 Fallback SMS si WhatsApp non lu, messages ultra-légers auto-adaptés aux réseaux 2G, mode hors-ligne partiel
+- 🔜 Messages ultra-légers auto-adaptés aux réseaux 2G, mode hors-ligne partiel
 - 🔜 Mode SaaS multi-clients (le projet est **mono-commerçant** par déploiement)
 - 🔜 Rendu PDF des reçus de paiement
 
@@ -158,7 +159,7 @@ Voir [docs/TODO.md](./docs/TODO.md) pour le backlog détaillé. État honnête :
 - **Phase 3** (support humain Chatwoot) : ✅ terminé
 - **Phase 4** (automatisations n8n) : 🔜 service dans la stack, workflows à créer
 - **Phase 5** (dashboard, SaaS) : ◐ backend des API fait + UI minimale ; dashboard complet et mode multi-clients **à venir**
-- **Phase 6** (optimisations Afrique) : ◐ horaires + voix (disponibilité providers) faits ; multilingue, fallback SMS, notes vocales **à venir**
+- **Phase 6** (optimisations Afrique) : ◐ horaires + voix (disponibilité providers) + relais SMS (code prêt, fournisseur payant à choisir) faits ; multilingue, notes vocales **à venir**
 
 ## Documentation
 

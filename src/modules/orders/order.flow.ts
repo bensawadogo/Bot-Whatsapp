@@ -3,7 +3,7 @@
  * reset et annulation du flow. Extrait de order.module.ts.
  */
 import { logger } from '../../config/logger';
-import { messageSender } from '../../shared/sender';
+import { messageSender, type SendTextOptions } from '../../shared/sender';
 import { configService } from '../../shared/config.service';
 import { ConversationStateEnum, sessionManager } from '../../shared/session';
 import { shortRef } from '../../shared/format';
@@ -12,10 +12,14 @@ import * as orderService from './order.service';
 import { OrderStatus } from './order.types';
 import { MSG_ORDER_CANCELLED } from './order.messages';
 
-/** Envoi « best effort » : une erreur d'envoi est loguée, jamais propagée. */
-export async function sendSafely(phone: string, text: string): Promise<void> {
+/**
+ * Envoi « best effort » : une erreur d'envoi est loguée, jamais propagée.
+ * `options.smsFallback` : message transactionnel relayé par SMS s'il n'est pas lu.
+ */
+export async function sendSafely(phone: string, text: string, options?: SendTextOptions): Promise<void> {
   try {
-    await messageSender.sendText(phone, text);
+    if (options === undefined) await messageSender.sendText(phone, text);
+    else await messageSender.sendText(phone, text, options);
   } catch (err) {
     logger.warn(`Envoi WhatsApp à ${redactPhone(phone)} échoué : ${String(err)}`);
   }

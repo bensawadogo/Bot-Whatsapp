@@ -18,6 +18,8 @@ import { prisma } from './config/database';
 import { redisHealthCheck } from './config/redis';
 import { startOrderExpiryJob } from './modules/orders/order.expiry';
 import { startConversationRetentionJob } from './shared/conversation.retention';
+import { startSmsFallbackJob } from './shared/sms/sms.fallback';
+import { createSmsProvider } from './shared/sms/sms.provider';
 import { app } from './app';
 
 // L'application (middlewares, routes, erreurs) est construite dans app.ts.
@@ -37,6 +39,7 @@ async function checkDependencies(): Promise<{ redisOk: boolean; dbOk: boolean }>
 
 let stopExpiryJob: (() => void) | null = null;
 let stopRetentionJob: (() => void) | null = null;
+let stopSmsFallbackJob: (() => void) | null = null;
 
 async function start(): Promise<void> {
   // En test on ne bloque jamais le démarrage (mocks ioredis / prisma)
@@ -52,6 +55,10 @@ async function start(): Promise<void> {
   if (config.server.nodeEnv !== 'test') {
     stopExpiryJob = startOrderExpiryJob(undefined, config.retention.orderPendingExpiryMinutes);
     stopRetentionJob = startConversationRetentionJob(config.retention.conversationTextDays);
+    // Relais SMS des messages transactionnels non lus (désactivé par défaut)
+    if (config.sms.fallback.enabled) {
+      stopSmsFallbackJob = startSmsFallbackJob(createSmsProvider(config.sms), config.sms.fallback);
+    }
   }
   server.on('error', (err: Error) => {
     logger.error(`Échec démarrage HTTP : ${err.message}`);
@@ -74,6 +81,7 @@ function shutdown(signal: string): void {
   logger.warn(`Signal ${signal} reçu — arrêt en cours...`);
   stopExpiryJob?.();
   stopRetentionJob?.();
+  stopSmsFallbackJob?.();
   server.close(() => {
     logger.info('Serveur HTTP fermé. Processus terminé.');
     process.exit(0);

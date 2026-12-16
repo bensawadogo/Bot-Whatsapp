@@ -152,6 +152,34 @@ Guide étape par étape :
 | `N8N_URL` | `http://localhost:5678` | URL de l'instance n8n |
 | `N8N_API_KEY` | `n8n-api-key` | Clé API n8n (créée dans les paramètres n8n) |
 
+## Section 9 — Relais SMS des messages non lus (Phase 6)
+
+Quand un message **transactionnel** (confirmation de commande COD, reçu de paiement, suivi de livraison) n'a pas reçu d'accusé « lu » WhatsApp après le délai configuré, AfriBot envoie **un seul** SMS de relais au client. Jamais pour le marketing ni les campagnes. Tout est **désactivé par défaut**.
+
+| Variable | Exemple | Description |
+|---|---|---|
+| `SMS_FALLBACK_ENABLED` | `false` | `true` = enregistre les messages transactionnels et lance le job de relais |
+| `SMS_FALLBACK_DELAY_MINUTES` | `240` | Délai sans accusé « lu » avant l'envoi du SMS (240 = 4 h), 1 à 10 080 |
+| `SMS_FALLBACK_INTERVAL_MINUTES` | `5` | Intervalle entre deux passages du job (1 à 1 440) |
+| `SMS_FALLBACK_BATCH_SIZE` | `50` | SMS envoyés au plus par passage (1 à 500) |
+| `SMS_FALLBACK_MAX_AGE_HOURS` | `24` | Au-delà, le message est marqué `EXPIRED` et n'est plus relayé (info périmée) |
+| `SMS_PROVIDER` | `none` | `none` (simulation : journal seulement, rien n'est envoyé), `africastalking` ou `twilio` |
+| `SMS_SENDER_ID` | `AFRIBOT` | Expéditeur : Sender ID alphanumérique (Africa's Talking, optionnel, à faire valider par le fournisseur) ou numéro / Messaging Service SID `MG…` (Twilio, **obligatoire**) |
+| `AFRICASTALKING_USERNAME` | `maboutique` | Nom d'application Africa's Talking (`sandbox` en bac à sable) — obligatoire si `SMS_PROVIDER=africastalking` |
+| `AFRICASTALKING_API_KEY` | `atsk_…` | Clé API Africa's Talking — obligatoire si `SMS_PROVIDER=africastalking` |
+| `AFRICASTALKING_SANDBOX` | `false` | `true` = API sandbox (aucun SMS réel) |
+| `TWILIO_ACCOUNT_SID` | `AC…` | Account SID Twilio — obligatoire si `SMS_PROVIDER=twilio` |
+| `TWILIO_AUTH_TOKEN` | `…` | Auth Token Twilio — obligatoire si `SMS_PROVIDER=twilio` |
+
+Fonctionnement :
+
+- Le SMS est raccourci à **160 caractères GSM-7** (emoji, mise en forme et **liens retirés**, accents hors alphabet GSM translittérés), préfixé par `MERCHANT_NAME`.
+- Plus de SMS si : accusé `READ` / `PLAYED` reçu, le client écrit sur WhatsApp, la livraison est confirmée (pour les suivis « en route »), ou un suivi de livraison plus récent remplace le précédent.
+- **Au plus une fois** par message : réservation atomique en base (`PENDING → SENDING`). Nouvel essai (3 au plus, espacés de 15 min × n) **seulement** si le fournisseur a répondu sans prendre le SMS (429, 5xx, solde insuffisant…) ; un délai dépassé est ambigu → `FAILED`, jamais renvoyé.
+- Limite connue : un client qui a **désactivé les confirmations de lecture** WhatsApp n'envoie jamais `READ` ; il recevra le SMS même s'il a lu le message (sauf s'il répond entre-temps).
+- Table `sms_fallbacks` (migration `20261215000001_sms_fallback`) ; lignes terminées purgées après 30 jours.
+- Docker : `docker-compose.yml` liste explicitement les variables du service `afribot` et ne transmet **pas encore** les `SMS_*`. À l'activation, les ajouter avec des valeurs par défaut (ex. `SMS_PROVIDER: ${SMS_PROVIDER:-none}`, `SMS_FALLBACK_DELAY_MINUTES: ${SMS_FALLBACK_DELAY_MINUTES:-240}`) : une variable numérique transmise vide est refusée au démarrage.
+
 ## Environnements
 
 Le projet utilise trois fichiers d'environnement distincts. Un seul fichier est chargé à la fois, selon la valeur de `NODE_ENV` ou la commande utilisée.

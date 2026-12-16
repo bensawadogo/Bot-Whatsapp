@@ -6,7 +6,9 @@
  */
 import { logger } from '../../config/logger';
 import { formatPrice, shortRef } from '../../shared/format';
+import { redactPhone } from '../../shared/phone';
 import { messageSender } from '../../shared/sender';
+import { cancelSmsFallbacks } from '../../shared/sms/sms.fallback';
 import * as orderService from '../orders/order.service';
 import { settleCODPayment } from '../payments/payment.service';
 
@@ -62,6 +64,13 @@ export async function confirmDelivery(livreurPhone: string, orderId: string): Pr
     deliveredAt: new Date(),
     codCollected: delivery.codAmount !== null && delivery.codAmount > 0,
   });
+
+  // Colis remis : un « en route » encore non lu ne doit plus partir par SMS.
+  void cancelSmsFallbacks(delivery.customerPhone, 'commande livrée', { kinds: ['DELIVERY_UPDATE'] }).catch(
+    (err: unknown) => {
+      logger.warn(`Annulation des relais SMS de livraison impossible (${redactPhone(delivery.customerPhone)}) : ${String(err)}`);
+    },
+  );
 
   // 2) COD → paiement SUCCESS + commande PAID (traçabilité comptable)
   if (delivery.codAmount !== null && delivery.codAmount > 0) {

@@ -110,6 +110,7 @@ async function settlePaidOrder(payment: PaymentRecord, tag: string): Promise<voi
   await messageSender.sendText(
     order.phoneNumber,
     `✅ Paiement confirmé !\n\n🧾 Reçu — Commande #${ref}\nTotal : ${total}\nStatut : PAYÉE\n\nMerci ! Votre commande est en préparation.`,
+    { smsFallback: 'PAYMENT_CONFIRMATION' },
   );
   await notifyMerchant(`✅ Paiement reçu — commande #${ref} — ${total} — ${order.phoneNumber}`);
   await sessionManager.setState(order.phoneNumber, ConversationStateEnum.COMPLETED);

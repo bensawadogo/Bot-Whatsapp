@@ -147,7 +147,7 @@ async function confirmCodOrder(phone: string, order: Order, summary: string): Pr
     logger.error(`Confirmation COD de la commande ${order.id} échouée : ${String(err)}`);
   }
   await notifyMerchant(formatMerchantCodNotice(ref, summary, order.total, phone));
-  await sendSafely(phone, formatCodConfirmation(ref, order.total));
+  await sendSafely(phone, formatCodConfirmation(ref, order.total), { smsFallback: 'ORDER_CONFIRMATION' });
 }
 
 async function startMobileMoneyPayment(

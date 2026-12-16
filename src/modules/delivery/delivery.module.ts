@@ -102,7 +102,9 @@ export class DeliveryModule {
 
     // Le client suit l'avancement (PENDING = état purement interne)
     if (status !== DeliveryStatus.PENDING) {
-      await messageSender.sendText(delivery.customerPhone, `${label} — commande #${ref}`);
+      await messageSender.sendText(delivery.customerPhone, `${label} — commande #${ref}`, {
+        smsFallback: 'DELIVERY_UPDATE',
+      });
     }
     if (status === DeliveryStatus.FAILED) {
       await notifyMerchant(`⚠️ Livraison #${ref} en échec — intervention manuelle nécessaire.`);
