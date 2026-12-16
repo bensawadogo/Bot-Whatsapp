@@ -287,6 +287,10 @@ describe('confirmation et création de commande', () => {
     expect(mockUpdateOrderStatus).toHaveBeenCalledWith(ORDER_ID, 'CONFIRMED');
     expect(sentTo(MERCHANT)[0]).toContain('Nouvelle commande COD');
     expect(lastToClient()).toContain('Commande confirmée');
+    // Confirmation transactionnelle : relayée par SMS si elle n'est pas lue
+    expect(mockSend).toHaveBeenCalledWith(PHONE, expect.stringContaining('Commande confirmée'), {
+      smsFallback: 'ORDER_CONFIRMATION',
+    });
     expect(session()).toMatchObject({ state: 'COMPLETED', lastOrderId: ORDER_ID, cart: [] });
     expect(session().currentOrderId).toBeUndefined();
     expect(mockTrackConversion).toHaveBeenCalledWith(PHONE, ORDER_ID);

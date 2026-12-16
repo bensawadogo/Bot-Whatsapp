@@ -43,6 +43,7 @@ async function acceptDelivery(livreurPhone: string, delivery: Delivery): Promise
       `Livreur : ${nom}\n` +
       `Vous serez contacté à votre arrivée.\n` +
       `Paiement à la livraison : ${formatPrice(delivery.codAmount ?? 0)}`,
+    { smsFallback: 'DELIVERY_UPDATE' },
   );
 
   await messageSender.sendText(
@@ -105,6 +106,7 @@ async function markEnRoute(livreurPhone: string): Promise<void> {
   await messageSender.sendText(
     active.customerPhone,
     `🚗 Votre commande #${shortRef(active.orderId)} arrive bientôt. Préparez le paiement.`,
+    { smsFallback: 'DELIVERY_UPDATE' },
   );
 }
 

@@ -17,6 +17,7 @@ import { conversationRouter } from './conversation.router';
 import { history } from './history';
 import { logConversation } from './meta.compliance';
 import { redactPhone } from './phone';
+import { cancelSmsFallbacks, markSmsFallbackRead } from './sms/sms.fallback';
 
 // ---------------------------------------------------------------------------
 // Schéma Zod du payload "messages.upsert" Evolution API (sous-ensemble utilisé)
@@ -131,6 +132,14 @@ export async function handleIncomingMessage(parsedBody: unknown, message: Incomi
   // Le journal durable ouvre la fenêtre de service 24 h. Il est attendu
   // avant le routage afin qu'enforceOptIn() voie immédiatement le message entrant.
   await logConversation({ phone: message.phone, fromMe: false, text: message.text, type: message.type });
+
+  // Le client écrit : il a ouvert WhatsApp et vu nos messages précédents →
+  // plus de relais SMS pour eux (messages envoyés AVANT ce message entrant).
+  void cancelSmsFallbacks(message.phone, 'le client a répondu sur WhatsApp', { before: new Date() }).catch(
+    (err: unknown) => {
+      logger.warn(`Annulation des relais SMS impossible (${redactPhone(message.phone)}) : ${String(err)}`);
+    },
+  );
 
   // Attribution CTWA (MODULE CAMPAGNES) : si le client arrive d'une pub
   // Meta (referral.source_type === "ad"), on marque le contact de campagne
@@ -251,6 +260,14 @@ export async function handleMessageStatusUpdates(updates: MessageStatusWebhook[]
         await handleStatusWebhook(update);
       } catch (err) {
         logger.warn(`Statut de message ${update.status} non appliqué (${update.messageId}) : ${String(err)}`);
+      }
+      // Relais SMS : un message transactionnel lu (READ / PLAYED) n'est plus relayé.
+      if (update.status === 'READ') {
+        try {
+          await markSmsFallbackRead(update.messageId);
+        } catch (err) {
+          logger.warn(`Lecture non appliquée au relais SMS (${update.messageId}) : ${String(err)}`);
+        }
       }
     }),
   );

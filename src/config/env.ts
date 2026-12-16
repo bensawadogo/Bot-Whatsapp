@@ -163,6 +163,38 @@ const retentionSchema = z.object({
   CONVERSATION_TEXT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
 });
 
+/** Chaîne optionnelle : '' (variable vide dans .env) → undefined. */
+const optionalString = z.preprocess((v) => (v === "" || v === null ? undefined : v), z.string().min(1).optional());
+/** Booléen « true » / « false » ('' ou absent → false). */
+const booleanFlagOff = z
+  .preprocess((v) => (v === "" || v === null || v === undefined ? undefined : v === "true"), z.boolean())
+  .default(false);
+
+// Relais SMS des messages transactionnels non lus sur WhatsApp (Phase 6).
+// Désactivé par défaut ; aucun envoi réel sans fournisseur payant configuré.
+const smsSchema = z.object({
+  /// true = enregistre les messages transactionnels et lance le job de relais SMS
+  SMS_FALLBACK_ENABLED: booleanFlagOff,
+  /// Délai (minutes) sans accusé « lu » avant l'envoi du SMS (240 = 4 h)
+  SMS_FALLBACK_DELAY_MINUTES: z.coerce.number().int().min(1).max(10_080).default(240),
+  /// Intervalle (minutes) entre deux passages du job
+  SMS_FALLBACK_INTERVAL_MINUTES: z.coerce.number().int().min(1).max(1_440).default(5),
+  /// Nombre maximal de SMS envoyés par passage
+  SMS_FALLBACK_BATCH_SIZE: z.coerce.number().int().min(1).max(500).default(50),
+  /// Âge maximal (heures) d'un message encore relayable : au-delà, plus de SMS (info périmée)
+  SMS_FALLBACK_MAX_AGE_HOURS: z.coerce.number().int().min(1).max(720).default(24),
+  /// none = simulation (journal seulement) | africastalking | twilio
+  SMS_PROVIDER: z.enum(["none", "africastalking", "twilio"]).default("none"),
+  /// Expéditeur : Sender ID alphanumérique (Africa's Talking) ou numéro / Messaging Service SID (Twilio)
+  SMS_SENDER_ID: optionalString,
+  AFRICASTALKING_USERNAME: optionalString,
+  AFRICASTALKING_API_KEY: optionalString,
+  /// true = API sandbox d'Africa's Talking (aucun SMS réel)
+  AFRICASTALKING_SANDBOX: booleanFlagOff,
+  TWILIO_ACCOUNT_SID: optionalString,
+  TWILIO_AUTH_TOKEN: optionalString,
+});
+
 // ---------------------------------------------------------------------------
 // Fusion des schémas + validation
 // ---------------------------------------------------------------------------
@@ -178,7 +210,8 @@ const envSchema = serverSchema
   .merge(n8nSchema)
   .merge(speechSchema)
   .merge(campaignSchema)
-  .merge(retentionSchema);
+  .merge(retentionSchema)
+  .merge(smsSchema);
 
 const parsed = envSchema.safeParse(process.env);
 
@@ -197,6 +230,24 @@ if ((merchantEnv.MERCHANT_OPEN_HOUR === undefined) !== (merchantEnv.MERCHANT_CLO
   throw new Error(
     "Variables d'environnement invalides :\n" +
       "  - MERCHANT_OPEN_HOUR / MERCHANT_CLOSE_HOUR : doivent être définis ensemble (ou pas du tout).",
+  );
+}
+
+// Fournisseur SMS choisi → ses identifiants sont obligatoires (fail-fast).
+const smsMissing: string[] = [];
+if (merchantEnv.SMS_PROVIDER === "africastalking") {
+  if (!merchantEnv.AFRICASTALKING_USERNAME) smsMissing.push("AFRICASTALKING_USERNAME");
+  if (!merchantEnv.AFRICASTALKING_API_KEY) smsMissing.push("AFRICASTALKING_API_KEY");
+}
+if (merchantEnv.SMS_PROVIDER === "twilio") {
+  if (!merchantEnv.TWILIO_ACCOUNT_SID) smsMissing.push("TWILIO_ACCOUNT_SID");
+  if (!merchantEnv.TWILIO_AUTH_TOKEN) smsMissing.push("TWILIO_AUTH_TOKEN");
+  if (!merchantEnv.SMS_SENDER_ID) smsMissing.push("SMS_SENDER_ID");
+}
+if (smsMissing.length > 0) {
+  throw new Error(
+    "Variables d'environnement invalides :\n" +
+      smsMissing.map((name) => `  - ${name} : obligatoire avec SMS_PROVIDER=${merchantEnv.SMS_PROVIDER}`).join("\n"),
   );
 }
 
@@ -327,6 +378,26 @@ export const config = {
   retention: {
     orderPendingExpiryMinutes: env.ORDER_PENDING_EXPIRY_MINUTES,
     conversationTextDays: env.CONVERSATION_TEXT_RETENTION_DAYS,
+  },
+  sms: {
+    provider: env.SMS_PROVIDER,
+    senderId: env.SMS_SENDER_ID,
+    africasTalking: {
+      username: env.AFRICASTALKING_USERNAME,
+      apiKey: env.AFRICASTALKING_API_KEY,
+      sandbox: env.AFRICASTALKING_SANDBOX,
+    },
+    twilio: {
+      accountSid: env.TWILIO_ACCOUNT_SID,
+      authToken: env.TWILIO_AUTH_TOKEN,
+    },
+    fallback: {
+      enabled: env.SMS_FALLBACK_ENABLED,
+      delayMinutes: env.SMS_FALLBACK_DELAY_MINUTES,
+      intervalMinutes: env.SMS_FALLBACK_INTERVAL_MINUTES,
+      batchSize: env.SMS_FALLBACK_BATCH_SIZE,
+      maxAgeHours: env.SMS_FALLBACK_MAX_AGE_HOURS,
+    },
   },
 } as const;
 

@@ -30,6 +30,7 @@ import {
   type ContentKind,
 } from "./meta.compliance";
 import { redactPhone } from "./phone";
+import { registerSmsFallback, type SmsFallbackKind } from "./sms/sms.fallback";
 
 // ---------------------------------------------------------------------------
 // Types publics
@@ -82,6 +83,16 @@ export interface TemplateMessage {
 export interface SendOutcome {
   delivered: boolean;
   messageId?: string | undefined;
+}
+
+/**
+ * Options d'un envoi texte. `smsFallback` marque un message TRANSACTIONNEL
+ * (confirmation de commande, reçu de paiement, suivi de livraison) : s'il
+ * n'est pas lu sur WhatsApp dans le délai configuré, il est relayé par SMS
+ * (voir sms/sms.fallback.ts). Jamais pour le marketing.
+ */
+export interface SendTextOptions {
+  smsFallback?: SmsFallbackKind;
 }
 
 /** Longueur maximale d'un identifiant de message accepté (garde-fou sur la réponse). */
@@ -258,9 +269,21 @@ export class MessageSender {
     return true;
   }
 
-  /** Envoie un texte libre (message de service). */
-  async sendText(to: string, text: string): Promise<void> {
-    await this.trySendText(to, text);
+  /**
+   * Envoie un texte libre (message de service). Avec `options.smsFallback`,
+   * le message parti est enregistré pour un éventuel relais SMS s'il n'est
+   * pas lu (enregistrement « best effort », jamais bloquant).
+   */
+  async sendText(to: string, text: string, options?: SendTextOptions): Promise<void> {
+    const kind = options?.smsFallback;
+    if (kind === undefined) {
+      await this.trySendText(to, text);
+      return;
+    }
+    const outcome = await this.trySendTextTracked(to, text);
+    if (outcome.delivered) {
+      await registerSmsFallback({ phone: to, wamid: outcome.messageId, text, kind });
+    }
   }
 
   /** Comme `sendText`, mais renvoie false si un garde-fou Meta a bloqué l'envoi. */

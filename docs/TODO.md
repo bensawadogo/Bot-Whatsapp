@@ -117,7 +117,9 @@ Ce fichier est le backlog de référence du projet AfriBot. Chaque tâche est su
 ## PHASE 6 — Optimisations Afrique (Continu)
 
 - [ ] Ajouter le support multilingue : français, wolof, dioula, mooré, haoussa
-- [ ] Implémenter le fallback SMS si WhatsApp non lu après 4h
+- [x] Implémenter le fallback SMS si WhatsApp non lu après 4h — `src/shared/sms/` : messages transactionnels marqués à l'envoi (`sendText(…, { smsFallback })` : confirmation COD, reçu de paiement, suivi de livraison), table `sms_fallbacks`, accusé READ/PLAYED ou réponse du client → plus de SMS, job périodique « au plus une fois » (réservation atomique), SMS GSM-7 ≤ 160 caractères sans lien, fournisseurs `none` (simulation) / Africa's Talking / Twilio. Désactivé par défaut (`SMS_FALLBACK_ENABLED`)
+  - [ ] Choisir et ouvrir un compte fournisseur SMS **payant** (Africa's Talking, Twilio…), faire valider un Sender ID, renseigner les variables `SMS_*` puis tester un envoi réel (adaptateurs écrits d'après la documentation, jamais appelés contre un vrai compte)
+  - [ ] Relayer aussi les messages hors fenêtre 24 h envoyés en template (`sendTemplateTracked`) quand les templates transactionnels seront en place
 - [ ] Implémenter des messages ultra-légers (texte brut si 2G détectée)
 - [ ] Implémenter un mode hors-ligne partiel (queue Redis si serveur instable)
 - [x] Ajouter le support des horaires commerçant (message "fermé" automatique) — `src/shared/businessHours.ts` : `isShopOpen()` (timezone IANA `MERCHANT_TIMEZONE`, plage nuit supportée 22h→6h), hook dans ConversationRouter à l'état IDLE (les flows engagés ne sont jamais coupés), `MERCHANT_OPEN_HOUR/CLOSE_HOUR` validés (ensemble ou rien) + 7 tests

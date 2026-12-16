@@ -178,6 +178,7 @@ async function validateDirectPayment(merchantPhone: string, order: Order): Promi
   await messageSender.sendText(
     order.phoneNumber,
     `✅ Paiement confirmé ! Merci.\nVotre commande #${ref} est validée — livraison en cours.`,
+    { smsFallback: 'PAYMENT_CONFIRMATION' },
   );
   await sessionManager.setState(order.phoneNumber, ConversationStateEnum.COMPLETED);
   logger.info(`Paiement MODE B validé par le commerçant (commande ${redactId(order.id)})`);

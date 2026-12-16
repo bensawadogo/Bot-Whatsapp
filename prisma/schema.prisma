@@ -409,3 +409,42 @@ model CampaignContact {
   @@index([wamid])
   @@map("campaign_contacts")
 }
+
+// ---------------------------------------------------------------------------
+// Relais SMS — messages WhatsApp transactionnels non lus (Phase 6)
+// ---------------------------------------------------------------------------
+/// Un message transactionnel (confirmation de commande, reçu de paiement,
+/// suivi de livraison) parti sur WhatsApp, en attente d'accusé « lu ».
+/// Sans lecture après SMS_FALLBACK_DELAY_MINUTES, le job envoie UN SMS
+/// (au plus une fois : réservation atomique PENDING → SENDING).
+model SmsFallback {
+  id            String    @id @default(uuid())
+  /// Numéro du client, normalisé (chiffres uniquement)
+  phone         String
+  /// Identifiant du message WhatsApp (wamid) — rattache les accusés `messages.update`
+  wamid         String    @unique
+  /// ORDER_CONFIRMATION | PAYMENT_CONFIRMATION | DELIVERY_UPDATE
+  kind          String
+  /// Texte SMS déjà raccourci (GSM-7, <= 160 caractères, sans lien)
+  smsText       String
+  /// PENDING | READ | SENDING | SMS_SENT | FAILED | CANCELLED | EXPIRED
+  status        String    @default("PENDING")
+  /// Date d'envoi du message WhatsApp (point de départ du délai)
+  sentAt        DateTime  @default(now())
+  readAt        DateTime?
+  /// Réservation par le job (PENDING → SENDING)
+  claimedAt     DateTime?
+  smsSentAt     DateTime?
+  /// Identifiant du SMS chez le fournisseur
+  smsProviderId String?
+  /// Tentatives d'envoi SMS (nouvel essai seulement si le SMS n'est certainement pas parti)
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([status, sentAt])
+  @@index([phone, status])
+  @@map("sms_fallbacks")
+}

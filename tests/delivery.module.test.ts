@@ -26,6 +26,10 @@ jest.mock('../src/shared/sender', () => ({
   messageSender: { sendText: jest.fn() },
 }));
 
+const mockCancelSmsFallbacks = jest.fn().mockResolvedValue(0);
+jest.mock('../src/shared/sms/sms.fallback', () => ({
+  cancelSmsFallbacks: (...a: unknown[]): unknown => mockCancelSmsFallbacks(...a),
+}));
 jest.mock('../src/shared/config.service', () => ({
   configService: { getConfig: jest.fn(), getNotifyPhone: jest.fn() },
 }));
@@ -305,7 +309,9 @@ describe('DeliveryModule', () => {
 
       expect(ds.updateDeliveryStatus).toHaveBeenCalledWith('del-1', DeliveryStatus.EN_ROUTE);
       expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('en route'));
-      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('#abcdef12'));
+      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('#abcdef12'), {
+        smsFallback: 'DELIVERY_UPDATE',
+      });
     });
 
     it('EN ROUTE sans course active → pas de mise à jour de statut', async () => {
@@ -328,7 +334,9 @@ describe('DeliveryModule', () => {
 
       expect(ds.updateDeliveryStatus).toHaveBeenCalledWith('del-1', DeliveryStatus.PICKED_UP);
       expect(os.updateOrderStatus).toHaveBeenCalledWith(ORDER_ID, OrderStatus.CONFIRMED);
-      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('en route'));
+      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('en route'), {
+        smsFallback: 'DELIVERY_UPDATE',
+      });
       expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('Course acceptée'));
     });
 
@@ -341,7 +349,9 @@ describe('DeliveryModule', () => {
       await module.handleLivreurResponse(PHONE, 'ok');
 
       expect(os.updateOrderStatus).not.toHaveBeenCalled();
-      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('Votre livreur'));
+      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('Votre livreur'), {
+        smsFallback: 'DELIVERY_UPDATE',
+      });
     });
 
     it('NON → FAILED « Refusée par le livreur » + alerte commerçant', async () => {
@@ -484,6 +494,23 @@ describe('DeliveryModule', () => {
       expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('Commande livrée'));
       expect(sender.sendText).toHaveBeenCalledWith(MERCHANT, expect.stringContaining('5 000 FCFA'));
       expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('enregistrée'));
+      // Colis remis : les suivis « en route » non lus ne partent plus par SMS
+      expect(mockCancelSmsFallbacks).toHaveBeenCalledWith(CUSTOMER, 'commande livrée', { kinds: ['DELIVERY_UPDATE'] });
+    });
+
+    it("annulation des relais SMS en échec → journalisée, la livraison est quand même enregistrée", async () => {
+      ds.findDeliveryForLivreur.mockResolvedValue(makeDelivery());
+      ds.updateDeliveryStatus.mockResolvedValue(makeDelivery({ status: DeliveryStatus.DELIVERED }));
+      os.getOrderById.mockResolvedValue(makeOrder());
+      ps.settleCODPayment.mockResolvedValue(undefined);
+      cfg.getNotifyPhone.mockResolvedValue(MERCHANT);
+      mockCancelSmsFallbacks.mockRejectedValueOnce(new Error('base indisponible'));
+
+      await module.confirmDelivery(PHONE, ORDER_REF);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      expect(ps.settleCODPayment).toHaveBeenCalledWith('del-1', ORDER_ID, 5000);
+      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('Commande livrée'));
     });
 
     it('notifyMerchantOrders=false → commerçant non notifié (livraison enregistrée quand même)', async () => {
@@ -620,7 +647,9 @@ describe('DeliveryModule', () => {
       expect(ds.updateDeliveryStatus).toHaveBeenCalledWith('del-1', DeliveryStatus.FAILED, {
         failureReason: 'Échec signalé depuis le dashboard',
       });
-      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('❌ Échec'));
+      expect(sender.sendText).toHaveBeenCalledWith(CUSTOMER, expect.stringContaining('❌ Échec'), {
+        smsFallback: 'DELIVERY_UPDATE',
+      });
       expect(sender.sendText).toHaveBeenCalledWith(MERCHANT, expect.stringContaining('en échec'));
     });
 

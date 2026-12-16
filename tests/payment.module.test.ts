@@ -268,7 +268,9 @@ describe('PaymentModule.handleWebhook', () => {
       OrderStatus.PENDING,
       OrderStatus.CONFIRMED,
     ]);
-    expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('Paiement confirmé'));
+    expect(sender.sendText).toHaveBeenCalledWith(PHONE, expect.stringContaining('Paiement confirmé'), {
+      smsFallback: 'PAYMENT_CONFIRMATION',
+    });
     expect(sm.setState).toHaveBeenCalledWith(PHONE, ConversationStateEnum.COMPLETED);
   });
 
