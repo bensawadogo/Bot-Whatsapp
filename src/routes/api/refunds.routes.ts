@@ -15,7 +15,7 @@ import { logger } from '../../config/logger';
 import { isRefundable, refundOrder, RefundError, RefundNotFoundError } from '../../modules/payments/refund.service';
 import { authMiddleware, type AuthenticatedRequest } from '../../shared/auth.middleware';
 
-const router = Router();
+const router: Router = Router();
 
 // IMPORTANT : ce routeur est monté sur `/api` (voir src/index.ts) — donc AVANT
 // `/api/auth`. Un `router.use(authMiddleware)` global ici intercepterait TOUTES

@@ -16,7 +16,7 @@ import { isSafePublicHttpsUrl } from '../../shared/url.guard';
 import { SINGLE_TENANT_MERCHANT_ID } from '../../shared/tenant';
 import * as deliveryService from '../../modules/delivery/delivery.service';
 
-export const configRouter = Router();
+export const configRouter: Router = Router();
 
 configRouter.use(authMiddleware);
 

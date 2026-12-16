@@ -14,7 +14,7 @@ Source de vérité de l'état courant : `docs/AUDIT_DETTE.md` (tableau « Dette 
 ## Dette ouverte (à traiter, dans cet ordre)
 - [ ] R11 — test d'intégration sur PostgreSQL/Redis JETABLES (requêtes SQL brutes du ciblage de campagnes et de l'expiration, migrations). Aucun test n'a encore tourné contre une vraie base.
 - [ ] R7 — fichiers encore proches de 400 lignes : `guided.onboarding.ts` (une seule machine à états, `finish` dépend du garde d'autorisation), `delivery.service.ts`. Ne pas découper si cela crée un import circulaire.
-- [ ] R12 — activer le hook `.githooks/pre-commit` : `npm run hooks:install` (action du propriétaire).
+- [ ] R12 — activer le hook `.githooks/pre-commit` : `pnpm run hooks:install` (action du propriétaire).
 - Décisions du propriétaire (hors code) : R1 liste d'IP nginx (`nginx/admin-allowlist.conf`), R2 secrets `.env`, migrations sur une copie de la base.
 
 ## Méthode
@@ -22,5 +22,5 @@ Source de vérité de l'état courant : `docs/AUDIT_DETTE.md` (tableau « Dette 
 2. Corriger en respectant TS strict (exactOptionalPropertyTypes, noImplicitReturns, noFallthroughCasesInSwitch)
 3. Découpage d'un gros fichier : garder le nom public comme FAÇADE qui ré-exporte (les imports et les `jest.mock` existants restent valides), jamais d'import circulaire
 4. Modifier un fichier CRLF : script Node qui normalise en LF puis restaure CRLF ; ne jamais passer un remplacement contenant `$` ou une regex avec `\` à un outil qui les interprète (vérifier le résultat avec Grep)
-5. Valider : `npm run typecheck` + `npm run lint` + `npm test` (le seuil de couverture est dans `jest.config.js`)
+5. Valider : `pnpm run typecheck` + `pnpm run lint` + `pnpm test` (le seuil de couverture est dans `jest.config.js`)
 6. Cocher l'item ici + noter dans `docs/AUDIT_DETTE.md`

@@ -18,7 +18,7 @@ import { authMiddleware } from '../../shared/auth.middleware';
 import { configService, type MerchantConfigUpdate } from '../../shared/config.service';
 import { SINGLE_TENANT_MERCHANT_ID } from '../../shared/tenant';
 
-export const onboardingRouter = Router();
+export const onboardingRouter: Router = Router();
 
 onboardingRouter.use(authMiddleware);
 

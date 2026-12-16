@@ -18,7 +18,7 @@ import { authMiddleware } from '../../shared/auth.middleware';
 import { formatPrice } from '../../shared/format';
 import { parsePagination } from '../../shared/pagination';
 
-const router = Router();
+const router: Router = Router();
 
 /** Statuts acceptés pour ?status= (enum métier). */
 const VALID_STATUSES = new Set<string>(Object.values(OrderStatus));

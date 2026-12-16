@@ -97,7 +97,7 @@ afribot/
 
 ```bash
 cp .env.example .env
-npm install
+pnpm install
 ```
 
 Remplir les secrets dans `.env` — minimum vital : `JWT_SECRET` (≥ 32 caractères), `POSTGRES_PASSWORD`, `REDIS_PASSWORD`, `EVOLUTION_API_KEY`, `EVOLUTION_INSTANCE_NAME`, `WA_BUSINESS_TOKEN_WEBHOOK`. Conserver `INTEGRATION=WHATSAPP-BUSINESS` (⚠️ Baileys est interdit : risque de bannissement).
@@ -115,14 +115,14 @@ Option B — instances locales existantes : ajuster `DATABASE_URL` et `REDIS_URL
 Puis :
 
 ```bash
-npm run db:migrate deploy     # ou : npx prisma migrate deploy
-npm run db:seed
+pnpm run db:migrate deploy     # ou : pnpm exec prisma migrate deploy
+pnpm run db:seed
 ```
 
 ### 3. Lancement
 
 ```bash
-npm run dev
+pnpm run dev
 ```
 
 Le serveur écoute sur `PORT` (défaut 3001) ; le dashboard est servi sur `/dashboard`.
@@ -139,16 +139,16 @@ Démarre Evolution API (Cloud API), Chatwoot, n8n et Nginx en plus de Postgres/R
 
 | Commande | Description |
 |---|---|
-| `npm run dev` / `start:dev` | Serveur de développement (ts-node-dev, hot reload) |
-| `npm run build` | Compilation TypeScript vers `dist/` |
-| `npm start` | Lancement en production (`node dist/index.js`) |
-| `npm run typecheck` | Vérification TypeScript (`tsc --noEmit`) |
-| `npm run lint` / `lint:fix` | ESLint (flat config v9) sur `src/` |
-| `npm run format` | Prettier sur `src/` |
-| `npm test` / `test:watch` | Tests Jest (avec couverture) |
-| `npm run db:migrate` / `db:deploy` | Migrations Prisma (dev / prod) |
-| `npm run db:seed` | Seed des données initiales |
-| `npm run db:studio` | Prisma Studio |
+| `pnpm run dev` / `start:dev` | Serveur de développement (ts-node-dev, hot reload) |
+| `pnpm run build` | Compilation TypeScript vers `dist/` |
+| `pnpm start` | Lancement en production (`node dist/index.js`) |
+| `pnpm run typecheck` | Vérification TypeScript (`tsc --noEmit`) |
+| `pnpm run lint` / `lint:fix` | ESLint (flat config v9) sur `src/` |
+| `pnpm run format` | Prettier sur `src/` |
+| `pnpm test` / `test:watch` | Tests Jest (avec couverture) |
+| `pnpm run db:migrate` / `db:deploy` | Migrations Prisma (dev / prod) |
+| `pnpm run db:seed` | Seed des données initiales |
+| `pnpm run db:studio` | Prisma Studio |
 
 ## Roadmap
 

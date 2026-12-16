@@ -14,7 +14,7 @@ import { logger } from '../../config/logger';
 import { StatsService } from '../../modules/dashboard/stats.service';
 import { authMiddleware } from '../../shared/auth.middleware';
 
-const router = Router();
+const router: Router = Router();
 const statsService = new StatsService();
 
 /** Lit et borne un entier de query (?limit=5, ?threshold=5). */

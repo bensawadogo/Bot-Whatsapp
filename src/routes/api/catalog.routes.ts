@@ -14,7 +14,7 @@ import * as catalogService from '../../modules/catalog/catalog.service';
 import { parsePagination } from '../../shared/pagination';
 import { serializeProduct } from './catalog.serialize';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/catalog — liste paginée des produits actifs.

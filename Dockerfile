@@ -11,9 +11,12 @@ FROM node:20-alpine AS builder
 
 WORKDIR /app
 
-# Copie des manifests puis npm ci pour un cache Docker efficace
-COPY package.json package-lock.json ./
-RUN npm ci
+# pnpm via Corepack (version figée par « packageManager » dans package.json)
+RUN corepack enable
+
+# Copie des manifests puis installation figée pour un cache Docker efficace
+COPY package.json pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
 
 # Copie du code source et de la configuration TypeScript/Prisma
 COPY tsconfig.json ./
@@ -23,8 +26,8 @@ COPY src ./src
 COPY public ./public
 
 # Compilation TypeScript -> dist/ après génération du client Prisma
-RUN npx prisma generate
-RUN npm run build
+RUN pnpm exec prisma generate
+RUN pnpm run build
 
 # -----------------------------------------------------------------------------
 # Stage 2 : runner — image de production minimale, sans root

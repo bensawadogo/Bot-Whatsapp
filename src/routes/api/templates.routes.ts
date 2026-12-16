@@ -17,7 +17,7 @@ import { TEMPLATES, type MessageTemplate } from '../../shared/templates';
 import { configService } from '../../shared/config.service';
 import { SINGLE_TENANT_MERCHANT_ID } from '../../shared/tenant';
 
-export const templatesRouter = Router();
+export const templatesRouter: Router = Router();
 
 templatesRouter.use(authMiddleware);
 

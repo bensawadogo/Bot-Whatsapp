@@ -2,7 +2,7 @@
 # =============================================================================
 # AfriBot — test réel de nginx/nginx.conf avec Docker (aucun service requis).
 #
-#   npm run test:nginx
+#   pnpm run test:nginx
 #
 # Démarre un VRAI nginx avec la config du dépôt, des faux backends (afribot,
 # evolution, chatwoot, n8n) et un certificat auto-signé, puis vérifie :

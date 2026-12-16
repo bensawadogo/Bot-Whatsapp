@@ -34,7 +34,7 @@ import { constantTimeCompare, isValidSignature } from './webhook.security';
 
 export { evolutionWebhookPayloadSchema, type EvolutionWebhookPayload } from './webhook.handlers';
 
-export const webhookRouter = Router();
+export const webhookRouter: Router = Router();
 
 // ---------------------------------------------------------------------------
 // GET /webhook — vérification initiale du webhook par Meta

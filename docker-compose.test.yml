@@ -1,4 +1,4 @@
-# Services JETABLES pour les tests contre une vraie base (npm run test:db).
+# Services JETABLES pour les tests contre une vraie base (pnpm run test:db).
 # Ports décalés pour ne jamais toucher la stack de dev/prod ; données en tmpfs.
 services:
   postgres-test:

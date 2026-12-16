@@ -15,7 +15,7 @@ import { logger } from '../../config/logger';
 import { authMiddleware } from '../../shared/auth.middleware';
 import * as campaignService from '../../modules/campaigns/campaign.service';
 
-export const campaignsRouter = Router();
+export const campaignsRouter: Router = Router();
 
 campaignsRouter.use(authMiddleware);
 
