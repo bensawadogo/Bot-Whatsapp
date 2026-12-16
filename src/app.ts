@@ -32,6 +32,7 @@ import { onboardingRouter } from './routes/api/onboarding.routes';
 import { templatesRouter } from './routes/api/templates.routes';
 import { complianceRouter } from './routes/api/compliance.routes';
 import { campaignsRouter } from './routes/api/campaigns.routes';
+import { n8nRouter } from './routes/api/n8n.routes';
 
 const app: Express = express();
 
@@ -116,6 +117,8 @@ app.use('/api/templates', templatesRouter);
 app.use('/api/compliance', complianceRouter);
 // MODULE CAMPAGNES — pub ciblées CTWA + broadcast (anti-ban)
 app.use('/api/campaigns', campaignsRouter);
+// PHASE 4 — automatisations n8n (clé machine X-AfriBot-Api-Key, pas de JWT)
+app.use('/api/n8n', n8nRouter);
 
 // ---------------------------------------------------------------------------
 // Dashboard commerçant — interface web statique (Phase 5)

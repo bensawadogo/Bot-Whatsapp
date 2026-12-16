@@ -1,46 +1,125 @@
 {
-  "name": "AfriBot — Broadcast",
+  "name": "AfriBot — Broadcast opt-in planifié",
   "nodes": [
     {
-      "parameters": {},
-      "id": 401,
-      "name": "manual-trigger",
-      "type": "n8n-nodes-base.manualTrigger",
-      "typeVersion": 1.0,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "a881f432-17bd-5512-ba39-24cf594b7e7a",
+      "name": "Toutes les 15 minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
       "position": [
-        260,
+        240,
         300
       ]
     },
     {
       "parameters": {
-        "sender": "={{ $env.MERCHANT_PHONE }}",
-        "receiver": "={{ $json.phone }}",
-        "text": "📢 {{ $node[\"dynamique-message\"].json.text }}",
-        "options": {}
+        "method": "GET",
+        "url": "http://afribot_app:3001/api/n8n/campaigns/due",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
       },
-      "id": 403,
-      "name": "send-broadcast",
-      "type": "n8n-nodes-base.evolutionApi",
-      "typeVersion": 2.0,
+      "id": "ffbd40e7-aa7d-5abe-8d9b-cdf3f2dfc04e",
+      "name": "Campagnes planifiées échues",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
-        500,
+        480,
         300
       ],
       "credentials": {
-        "evolutionApi": {
-          "id": "evo-cred",
-          "name": "Evolution API"
+        "httpHeaderAuth": {
+          "id": "afribot-n8n-api-key",
+          "name": "AfriBot API (n8n)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "data",
+        "options": {}
+      },
+      "id": "0f5e2665-fad0-50e1-af9a-6b98c9aad6e6",
+      "name": "Une campagne par élément",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://afribot_app:3001/api/n8n/campaigns/{{ $json.id }}/launch",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1000
+            }
+          }
+        }
+      },
+      "id": "0b577996-45a1-5ccd-b363-041b1e28defc",
+      "name": "Lancer la campagne",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "afribot-n8n-api-key",
+          "name": "AfriBot API (n8n)"
         }
       }
     }
   ],
   "connections": {
-    "manual-trigger": {
+    "Toutes les 15 minutes": {
       "main": [
         [
           {
-            "node": "send-broadcast",
+            "node": "Campagnes planifiées échues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Campagnes planifiées échues": {
+      "main": [
+        [
+          {
+            "node": "Une campagne par élément",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Une campagne par élément": {
+      "main": [
+        [
+          {
+            "node": "Lancer la campagne",
             "type": "main",
             "index": 0
           }
@@ -48,8 +127,12 @@
       ]
     }
   },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
   "meta": {
-    "instanceId": "afribot-n8n",
-    "templateDemonstration": false
+    "templateCredsSetupCompleted": false
   }
 }

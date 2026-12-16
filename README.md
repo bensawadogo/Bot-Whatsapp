@@ -31,7 +31,7 @@ AfriBot est un bot WhatsApp fonctionnant à 100 % sur la **Cloud API Meta offici
 | Tests | Jest + supertest + ts-jest | Tests unitaires et d'intégration |
 | Paiements | CinetPay / FedaPay (+ PawaPay) | Intégration Wave, Orange Money, MTN, Moov |
 | Support humain | Chatwoot (self-hosted) | Escalade vers un agent humain |
-| Orchestration | n8n (self-hosted) | Automatisations (à venir) |
+| Orchestration | n8n (self-hosted) | Automatisations : rapports, alertes stock, relances, broadcasts planifiés |
 | Infrastructure | Docker Compose | Postgres, Redis, Evolution API, AfriBot, Chatwoot, n8n, Nginx |
 | Reverse proxy | Nginx (SSL Let's Encrypt) | Exposition sécurisée en HTTPS |
 
@@ -50,11 +50,12 @@ AfriBot est un bot WhatsApp fonctionnant à 100 % sur la **Cloud API Meta offici
 - ✅ Horaires d'ouverture (message « fermé » automatique, fuseau horaire + plage de nuit)
 - ✅ Onboarding conversationnel guidé
 - ✅ Support voix : disponibilité des providers de transcription (DigiDays primaire, SmilGo fallback) — transcription complète **à venir**
+- ✅ Automatisations n8n : rapport journalier et hebdomadaire au commerçant, alerte stock bas (seuil configurable), relance des commandes abandonnées après 24 h, lancement des broadcasts opt-in planifiés — API `/api/n8n/*` (clé machine dédiée) + 5 workflows importables (`n8n/`). **Nécessite une instance n8n auto-hébergée** pour tourner (voir [n8n/README.md](./n8n/README.md))
 
 ### À venir 🔜
 
 - 🔜 Multilingue (wolof, dioula, mooré, haoussa…)
-- 🔜 Automatisations n8n (rapports journalier/hebdo, alertes stock bas, relances 24 h, broadcasts opt-in) — le service est dans la stack, les workflows restent à créer
+- 🔜 Rapport hebdomadaire en PDF (le rapport hebdomadaire n8n est aujourd'hui un message texte)
 - 🔜 Fallback SMS si WhatsApp non lu, messages ultra-légers auto-adaptés aux réseaux 2G, mode hors-ligne partiel
 - 🔜 Mode SaaS multi-clients (le projet est **mono-commerçant** par déploiement)
 - 🔜 Rendu PDF des reçus de paiement
@@ -74,17 +75,18 @@ afribot/
 │   ├── config/               # env.ts (Zod), logger (winston), prisma, redis
 │   ├── shared/               # sender, sessions, conversation.router, webhook,
 │   │                         # businessHours, images, templates, conformité Meta, auth JWT
-│   ├── modules/              # agents, catalog, dashboard, delivery, onboarding,
-│   │                         # orders, payments, voice
+│   ├── modules/              # agents, automations (n8n), campaigns, catalog, dashboard,
+│   │                         # delivery, onboarding, orders, payments
 │   ├── routes/api/           # API REST du dashboard (catalog, orders, stats, refunds,
-│   │                         # delivery, config, onboarding, templates, compliance, auth)
+│   │                         # delivery, config, onboarding, templates, compliance, auth,
+│   │                         # campaigns, n8n)
 │   └── index.ts              # Point d'entrée Express (webhooks + API + /dashboard)
 ├── prisma/                   # Schéma, migrations et seed de la base de données
 ├── public/dashboard/         # UI web minimale du dashboard commerçant
 ├── docs/                     # ARCHITECTURE.md, CONFIGURATION.md, TODO.md, RESEARCH.md
 ├── scripts/                  # init-db.sh (création des bases au premier démarrage)
 ├── nginx/                    # Reverse proxy (nginx.conf, SSL)
-├── n8n/                      # Workflows importables (à créer)
+├── n8n/                      # Workflows n8n importables + générateur (voir n8n/README.md)
 ├── docker-compose.yml        # Orchestration de tous les services
 ├── .env.example              # Modèle des variables d'environnement
 ├── package.json              # Dépendances et scripts Node.js
@@ -156,7 +158,7 @@ Voir [docs/TODO.md](./docs/TODO.md) pour le backlog détaillé. État honnête :
 
 - **Phases 0-2** (fondations, catalogue, commandes, paiements) : ✅ terminé
 - **Phase 3** (support humain Chatwoot) : ✅ terminé
-- **Phase 4** (automatisations n8n) : 🔜 service dans la stack, workflows à créer
+- **Phase 4** (automatisations n8n) : ✅ API `/api/n8n/*` + 5 workflows ; à déployer sur un n8n auto-hébergé (rapport PDF **à venir**)
 - **Phase 5** (dashboard, SaaS) : ◐ backend des API fait + UI minimale ; dashboard complet et mode multi-clients **à venir**
 - **Phase 6** (optimisations Afrique) : ◐ horaires + voix (disponibilité providers) faits ; multilingue, fallback SMS, notes vocales **à venir**
 

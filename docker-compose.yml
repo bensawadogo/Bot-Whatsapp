@@ -192,6 +192,11 @@ services:
       N8N_URL: ${N8N_URL}
       N8N_API_KEY: ${N8N_API_KEY}
       N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      # Clé machine n8n → AfriBot (/api/n8n/*) — vide = automatisations désactivées
+      AFRIBOT_N8N_API_KEY: ${AFRIBOT_N8N_API_KEY:-}
+      LOW_STOCK_THRESHOLD: ${LOW_STOCK_THRESHOLD:-5}
+      N8N_FOLLOWUP_TEMPLATE_NAME: ${N8N_FOLLOWUP_TEMPLATE_NAME:-}
+      N8N_FOLLOWUP_TEMPLATE_LANGUAGE: ${N8N_FOLLOWUP_TEMPLATE_LANGUAGE:-fr}
       # Voix (Phase 6) — transcription message vocal
       DIGIDAYS_API_TOKEN: ${DIGIDAYS_API_TOKEN}
       SMILGO_ENDPOINT: ${SMILGO_ENDPOINT}
@@ -278,15 +283,10 @@ services:
       # Telemetry désactivée (self-hosted, données clients)
       N8N_DIAGNOSTICS_ENABLED: "false"
       N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
-      # Accès AfriBot API (données : /api/stats, /api/orders)
-      AFRIBOT_API_URL: http://afribot_app:3001
-      AFRIBOT_ADMIN_EMAIL: ${DASHBOARD_ADMIN_EMAIL}
-      AFRIBOT_ADMIN_PASSWORD: ${DASHBOARD_ADMIN_PASSWORD}
-      # Accès Evolution API (envoi WhatsApp des rapports/relances/broadcasts)
-      EVOLUTION_API_URL: ${EVOLUTION_API_URL}
-      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY}
-      EVOLUTION_INSTANCE_NAME: ${EVOLUTION_INSTANCE_NAME}
-      MERCHANT_PHONE: ${MERCHANT_PHONE}
+      # Les workflows (n8n/workflows/) appellent l'API AfriBot http://afribot_app:3001/api/n8n/*
+      # avec la credential « Header Auth » AfriBot API (n8n) (clé AFRIBOT_N8N_API_KEY,
+      # créée dans l'interface n8n). n8n ne reçoit NI le mot de passe du dashboard
+      # NI la clé Evolution API : tout envoi WhatsApp passe par AfriBot (garde-fous Meta).
       MERCHANT_TIMEZONE: ${MERCHANT_TIMEZONE}
 
   # ---------------------------------------------------------------------------

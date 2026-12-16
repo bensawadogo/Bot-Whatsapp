@@ -23,6 +23,23 @@ export const DEFAULT_PENDING_MAX_AGE_MINUTES = 60;
 export const DEFAULT_EXPIRY_INTERVAL_MS = 5 * 60 * 1000;
 
 /**
+ * Marque la commande comme annulée PAR EXPIRATION (`expiredAt`) : c'est ce qui
+ * la rend éligible à la relance « commande abandonnée » (n8n), contrairement à
+ * une annulation demandée par le client ou le commerçant. Best-effort : un
+ * échec n'annule pas l'expiration (la commande ne sera simplement pas relancée).
+ */
+async function markExpired(id: string): Promise<void> {
+  try {
+    await prisma.order.updateMany({
+      where: { id, status: 'CANCELLED', expiredAt: null },
+      data: { expiredAt: new Date() },
+    });
+  } catch (err) {
+    logger.warn(`Commande ${id} expirée mais non marquée (pas de relance possible) : ${String(err)}`);
+  }
+}
+
+/**
  * Annule (avec restauration du stock) les commandes Mobile Money PENDING
  * créées il y a plus de `maxAgeMinutes`. Retourne le nombre effectivement
  * annulé. Une erreur sur une commande n'interrompt pas le lot.
@@ -39,7 +56,10 @@ export async function expireStalePendingOrders(maxAgeMinutes: number): Promise<n
   let expired = 0;
   for (const { id } of stale) {
     try {
-      if (await cancelOrderAndRestock(id, [OrderStatus.PENDING])) expired++;
+      if (await cancelOrderAndRestock(id, [OrderStatus.PENDING])) {
+        expired++;
+        await markExpired(id);
+      }
     } catch (err) {
       logger.error(`Expiration de la commande ${id} échouée : ${String(err)}`);
     }
