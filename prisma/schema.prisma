@@ -39,20 +39,25 @@ model Product {
 // Commandes
 // ---------------------------------------------------------------------------
 model Order {
-  id            String        @id @default(uuid())
+  id             String        @id @default(uuid())
   /// Numéro WhatsApp du client (format international sans "+")
-  phoneNumber   String
-  total         Int
-  status        OrderStatus   @default(PENDING)
-  paymentMethod PaymentMethod @default(COD)
+  phoneNumber    String
+  total          Int
+  status         OrderStatus   @default(PENDING)
+  paymentMethod  PaymentMethod @default(COD)
   /// Adresse de livraison saisie en conversation
-  address       String
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  items         OrderItem[]
-  payments      Payment[]
+  address        String
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  items          OrderItem[]
+  payments       Payment[]
   /// Livraison associée (1-1) — créée à l'assignation d'un livreur.
-  delivery      Delivery?
+  delivery       Delivery?
+  /// Annulée AUTOMATIQUEMENT faute de paiement (job d'expiration Mobile Money).
+  /// Distingue une commande abandonnée d'une annulation par le client/commerçant.
+  expiredAt      DateTime?
+  /// Relance « commande abandonnée » déjà tentée (n8n) — au plus une par commande.
+  followUpSentAt DateTime?
 
   @@index([phoneNumber, createdAt])
   @@index([status, createdAt])

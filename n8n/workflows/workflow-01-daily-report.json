@@ -3,84 +3,56 @@
   "nodes": [
     {
       "parameters": {
-        "triggerTimes": {
-          "mode": "everyDay",
-          "cronExpression": "0 5 * * *",
-          "daysFilter": []
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 21 * * *"
+            }
+          ]
         }
       },
-      "id": 1,
-      "name": "schedule-daily",
+      "id": "2b7c7313-495d-588f-8a51-2eda2fbb9234",
+      "name": "Chaque jour à 21:00",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
-        260,
+        240,
         300
       ]
     },
     {
       "parameters": {
-        "url": "={{ $env.AFRIBOT_API_URL }}/api/stats/today",
-        "sendHeaders": true,
-        "headerParameters": {
-          "parameters": [
-            {
-              "name": "Authorization",
-              "value": "Bearer {{ $env.AFRIBOT_JWT }}"
-            }
-          ]
-        },
-        "options": {}
+        "method": "POST",
+        "url": "http://afribot_app:3001/api/n8n/reports/daily/send",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
       },
-      "id": 2,
-      "name": "fetch-daily",
+      "id": "94342135-508f-5522-ad7b-2717b01a6259",
+      "name": "Envoyer le rapport du jour",
       "type": "n8n-nodes-base.httpRequest",
-      "typeVersion": 4.1,
+      "typeVersion": 4.2,
       "position": [
-        500,
-        300
-      ]
-    },
-    {
-      "parameters": {
-        "sender": "={{ $env.MERCHANT_PHONE }}",
-        "receiver": "={{ $node[\"make-senders\"].output }}",
-        "text": ".EN {{ $json.mode ?? \" Production\" }} · {{ $json.shop_label ?? \"Ma Boutique\" }} — Journal du {{ $now.toFormat(\"dd/MM/yyyy HH:mm\") }} GMT\n\n💰 Caisse : {{ $json.cash_total?.toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, \" \") ?? \" —\" }} FCFA ({{ $json.cash_orders_count ?? 0 }} ventes)\n📱 WhatsApp : {{ $json.wa_orders_count ?? 0 }} ({{ $json.wa_revenue?.toString().replace(/\\B(?=(\\d{3})+(?!\\d))/g, \" \") ?? \" —\" }} FCFA)\n✅ Paiements SUCCESS : {{ $json.success_payments_count ?? 0 }} / {{ $json.pending_payments_count ?? 0 }} en attente\n📦 Stock bas : {{ $json.low_stock_count ?? 0 }} articles\n💬 Messages aujourd'hui : {{ $json.messages_count ?? 0 }}",
-        "options": {}
-      },
-      "id": 3,
-      "name": "send-daily",
-      "type": "n8n-nodes-base.evolutionApi",
-      "typeVersion": 2.0,
-      "position": [
-        760,
+        480,
         300
       ],
       "credentials": {
-        "evolutionApi": {
-          "id": "evo-cred",
-          "name": "Evolution API"
+        "httpHeaderAuth": {
+          "id": "afribot-n8n-api-key",
+          "name": "AfriBot API (n8n)"
         }
       }
     }
   ],
   "connections": {
-    "schedule-daily": {
+    "Chaque jour à 21:00": {
       "main": [
         [
           {
-            "node": "fetch-daily",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "fetch-daily": {
-      "main": [
-        [
-          {
-            "node": "send-daily",
+            "node": "Envoyer le rapport du jour",
             "type": "main",
             "index": 0
           }
@@ -88,8 +60,12 @@
       ]
     }
   },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
   "meta": {
-    "instanceId": "afribot-n8n",
-    "templateDemonstration": false
+    "templateCredsSetupCompleted": false
   }
 }

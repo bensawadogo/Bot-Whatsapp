@@ -91,12 +91,15 @@ Ce fichier est le backlog de référence du projet AfriBot. Chaque tâche est su
 
 ### Workflows n8n
 
-- [ ] Installer et configurer n8n (self-hosted)
-- [ ] Créer le workflow de rapport journalier commerçant (ventes, commandes)
-- [ ] Créer le workflow d'alerte stock bas (< seuil configurable)
-- [ ] Créer le workflow de relance client si commande abandonnée (24h)
-- [ ] Créer le workflow de broadcast promotions aux clients opt-in
-- [ ] Créer le workflow de rapport hebdomadaire PDF
+- [~] Installer et configurer n8n (self-hosted) — service `n8n` dans `docker-compose.yml` ; **reste** : déployer, créer la credential « AfriBot API (n8n) », importer et activer les workflows (`n8n/README.md`)
+- [x] API des automatisations `/api/n8n/*` (`src/routes/api/n8n.routes.ts`) — clé machine dédiée `AFRIBOT_N8N_API_KEY` (en-tête `X-AfriBot-Api-Key`, comparaison à temps constant, désactivée si vide) plutôt qu'un JWT dashboard ; tout envoi WhatsApp passe par AfriBot (garde-fous Meta), n8n ne parle plus à Evolution API [AJOUT 15/12]
+- [x] Créer le workflow de rapport journalier commerçant (ventes, commandes) — `workflow-01-daily-report.json` → `POST /api/n8n/reports/daily/send`
+- [x] Créer le workflow d'alerte stock bas (< seuil configurable) — `workflow-04-stock-alert.json` → `POST /api/n8n/stock/low/alert` (`LOW_STOCK_THRESHOLD` / `?threshold=`, même alerte non répétée sous 24 h)
+- [x] Créer le workflow de relance client si commande abandonnée (24h) — `workflow-03-followup.json` ; Mobile Money jamais payée (PENDING ou annulée par expiration, colonne `expiredAt`), une seule relance (`followUpSentAt`), STOP et clients revenus exclus, service dans la fenêtre 24 h sinon template MARKETING approuvé (`N8N_FOLLOWUP_TEMPLATE_NAME`)
+- [ ] Faire approuver par Meta le template de relance (`n8n/README.md`) et renseigner `N8N_FOLLOWUP_TEMPLATE_NAME`
+- [x] Créer le workflow de broadcast promotions aux clients opt-in — `workflow-05-broadcast.json` lance les campagnes DRAFT planifiées (`scheduledAt`) via le moteur de campagnes (opt-in, STOP, fenêtre/template, plafond horaire, blockRate) ; la reprise d'une campagne en pause reste manuelle (dashboard)
+- [~] Créer le workflow de rapport hebdomadaire PDF — `workflow-02-weekly-report.json` envoie un rapport **texte** (totaux 7 jours, meilleur jour, détail) ; **reste** le rendu PDF
+- [x] Générateur unique des workflows (`n8n/generate_n8n_workflows.py`, `--check`) + test de validation (`tests/n8n.workflows.test.ts` : structure n8n, credential, chaque URL appelée existe dans l'API) ; scripts `build-0x.ps1` supprimés [AJOUT 15/12]
 
 ## PHASE 5 — Dashboard & SaaS (Semaine 6-7)
 

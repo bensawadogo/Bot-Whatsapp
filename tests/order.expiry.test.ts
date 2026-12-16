@@ -7,7 +7,7 @@ import { cancelOrderAndRestock } from '../src/modules/orders/order.service';
 import { expireStalePendingOrders, startOrderExpiryJob } from '../src/modules/orders/order.expiry';
 
 jest.mock('../src/config/database', () => ({
-  prisma: { order: { findMany: jest.fn() } },
+  prisma: { order: { findMany: jest.fn(), updateMany: jest.fn() } },
 }));
 jest.mock('../src/config/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
@@ -17,6 +17,7 @@ jest.mock('../src/modules/orders/order.service', () => ({
 }));
 
 const findMany = prisma.order.findMany as jest.Mock;
+const updateMany = prisma.order.updateMany as jest.Mock;
 const cancel = cancelOrderAndRestock as jest.MockedFunction<typeof cancelOrderAndRestock>;
 
 describe('expireStalePendingOrders', () => {
@@ -52,6 +53,28 @@ describe('expireStalePendingOrders', () => {
 
     expect(cancel).toHaveBeenCalledWith('o1', ['PENDING']);
     expect(cancel).toHaveBeenCalledWith('o2', ['PENDING']);
+  });
+
+  it('marque expiredAt UNIQUEMENT sur les commandes réellement annulées par le job (relance n8n)', async () => {
+    findMany.mockResolvedValue([{ id: 'o1' }, { id: 'o2' }]);
+    cancel.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    updateMany.mockResolvedValue({ count: 1 });
+
+    await expireStalePendingOrders(60);
+
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { id: 'o1', status: 'CANCELLED', expiredAt: null },
+      data: { expiredAt: new Date('2026-11-10T12:00:00Z') },
+    });
+  });
+
+  it('un échec du marquage expiredAt ne compte pas la commande comme non expirée', async () => {
+    findMany.mockResolvedValue([{ id: 'o1' }]);
+    cancel.mockResolvedValueOnce(true);
+    updateMany.mockRejectedValueOnce(new Error('db'));
+
+    await expect(expireStalePendingOrders(60)).resolves.toBe(1);
   });
 
   it('une erreur sur une commande n’interrompt pas le lot', async () => {

@@ -151,6 +151,13 @@ Guide étape par étape :
 |---|---|---|
 | `N8N_URL` | `http://localhost:5678` | URL de l'instance n8n |
 | `N8N_API_KEY` | `n8n-api-key` | Clé API n8n (créée dans les paramètres n8n) |
+| `N8N_ENCRYPTION_KEY` | `openssl rand -hex 32` | Clé de chiffrement des credentials n8n (obligatoire en production) |
+| `AFRIBOT_N8N_API_KEY` | `openssl rand -hex 32` | Clé **machine** que n8n présente à AfriBot (en-tête `X-AfriBot-Api-Key`) sur `/api/n8n/*`. ≥ 32 caractères. **Vide = intégration désactivée** (503). Comparée à temps constant. Préférée à un JWT dashboard : n'expire pas, n'ouvre que `/api/n8n/*`, révocable en la changeant. |
+| `LOW_STOCK_THRESHOLD` | `5` | Seuil de l'alerte stock bas (stock ≤ seuil), surchargeable par `?threshold=` |
+| `N8N_FOLLOWUP_TEMPLATE_NAME` | `relance_commande_afribot` | Template Meta **approuvé** (catégorie MARKETING) pour relancer une commande abandonnée **hors** fenêtre 24 h. Vide = relance seulement si le client a écrit il y a moins de 24 h |
+| `N8N_FOLLOWUP_TEMPLATE_LANGUAGE` | `fr` | Code langue du template de relance |
+
+Import des workflows, credential n8n à créer et règles appliquées : voir [n8n/README.md](../n8n/README.md).
 
 ## Environnements
 

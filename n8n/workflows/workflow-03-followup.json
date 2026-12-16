@@ -1,49 +1,125 @@
 {
-  "name": "AfriBot — Relance Commande",
+  "name": "AfriBot — Relance commandes abandonnées",
   "nodes": [
     {
       "parameters": {
-        "httpMethod": "POST",
-        "path": "followup"
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9-19 * * *"
+            }
+          ]
+        }
       },
-      "id": 201,
-      "name": "webhook-followup",
-      "type": "n8n-nodes-base.webhook",
-      "typeVersion": 1.0,
+      "id": "d23ff982-2445-54ba-ba28-798e4c6d4c59",
+      "name": "Toutes les heures (09:00-19:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
       "position": [
-        100,
+        240,
         300
       ]
     },
     {
       "parameters": {
-        "sender": "={{ $env.MERCHANT_PHONE }}",
-        "receiver": "={{ $json.phone }}",
-        "text": "Bonjour {{ $json.customerName ?? \"client\" }} 👋\n\nVotre commande #{{ $json.orderId }} est en attente de règlement.\n• Prestations : {{ $json.amount ?? 0 }} FCFA\n• Durée : {{ $json.paxCount ?? 1 }} passager(s)\n\n👉 Pour finaliser, envoyez le montant exact à 22177 60 00 000 (site ou en boutique).\n💡 Payement possible : cash ou Mobile Money.\n\nÀ très vite !",
-        "options": {}
+        "method": "GET",
+        "url": "http://afribot_app:3001/api/n8n/orders/abandoned",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000
+        }
       },
-      "id": 203,
-      "name": "send-followup",
-      "type": "n8n-nodes-base.evolutionApi",
-      "typeVersion": 2.0,
+      "id": "0a083405-5190-513f-9240-f35af153f1b9",
+      "name": "Commandes abandonnées (24 h)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
       "position": [
-        500,
+        480,
         300
       ],
       "credentials": {
-        "evolutionApi": {
-          "id": "evo-cred",
-          "name": "Evolution API"
+        "httpHeaderAuth": {
+          "id": "afribot-n8n-api-key",
+          "name": "AfriBot API (n8n)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "data",
+        "options": {}
+      },
+      "id": "ecad91a4-8f98-54b5-a27d-54853a702b08",
+      "name": "Une commande par élément",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [
+        720,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=http://afribot_app:3001/api/n8n/orders/{{ $json.orderId }}/follow-up",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 30000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 3000
+            }
+          }
+        }
+      },
+      "id": "cea45795-d09c-5410-bde7-f4f3b2fc44f7",
+      "name": "Relancer la commande",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "afribot-n8n-api-key",
+          "name": "AfriBot API (n8n)"
         }
       }
     }
   ],
   "connections": {
-    "webhook-followup": {
+    "Toutes les heures (09:00-19:00)": {
       "main": [
         [
           {
-            "node": "send-followup",
+            "node": "Commandes abandonnées (24 h)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commandes abandonnées (24 h)": {
+      "main": [
+        [
+          {
+            "node": "Une commande par élément",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Une commande par élément": {
+      "main": [
+        [
+          {
+            "node": "Relancer la commande",
             "type": "main",
             "index": 0
           }
@@ -51,8 +127,12 @@
       ]
     }
   },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
   "meta": {
-    "instanceId": "afribot-n8n",
-    "templateDemonstration": false
+    "templateCredsSetupCompleted": false
   }
 }

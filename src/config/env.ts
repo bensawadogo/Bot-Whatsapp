@@ -130,6 +130,27 @@ const n8nSchema = z.object({
   N8N_URL: z.string().url().optional(),
   N8N_API_KEY: z.string().optional(),
   N8N_ENCRYPTION_KEY: z.string().optional(),
+  // Clé MACHINE présentée par n8n à AfriBot (en-tête X-AfriBot-Api-Key) sur
+  // /api/n8n/*. Vide ou absente → intégration n8n DÉSACTIVÉE (503).
+  AFRIBOT_N8N_API_KEY: z.preprocess(
+    (v) => (v === "" || v === null ? undefined : v),
+    z.string().min(32, "AFRIBOT_N8N_API_KEY doit faire au moins 32 caractères (ex: openssl rand -hex 32)").optional(),
+  ),
+  // Template Meta APPROUVÉ (catégorie MARKETING) pour relancer une commande
+  // abandonnée HORS fenêtre 24 h. Absent → relance uniquement dans la fenêtre.
+  N8N_FOLLOWUP_TEMPLATE_NAME: z.preprocess(
+    (v) => (v === "" || v === null ? undefined : v),
+    z
+      .string()
+      .regex(/^[a-z0-9_]{1,512}$/, "N8N_FOLLOWUP_TEMPLATE_NAME invalide (minuscules, chiffres, _)")
+      .optional(),
+  ),
+  N8N_FOLLOWUP_TEMPLATE_LANGUAGE: z
+    .string()
+    .regex(/^[a-z]{2,3}(_[A-Z]{2})?$/, "N8N_FOLLOWUP_TEMPLATE_LANGUAGE invalide (ex: fr, en_US)")
+    .default("fr"),
+  // Seuil par défaut de l'alerte stock bas (stock <= seuil), surchargeable par ?threshold=.
+  LOW_STOCK_THRESHOLD: z.coerce.number().int().min(0).max(1000).default(5),
 });
 
 /** Voix (Phase 6) — providers de transcription : DigiDays (primaire en WACOME) et SmilGo (fallback). */
@@ -313,6 +334,11 @@ export const config = {
     url: env.N8N_URL,
     apiKey: env.N8N_API_KEY,
     encryptionKey: env.N8N_ENCRYPTION_KEY,
+    /** Clé machine attendue de n8n sur /api/n8n/* (undefined = intégration désactivée). */
+    inboundApiKey: env.AFRIBOT_N8N_API_KEY,
+    followUpTemplateName: env.N8N_FOLLOWUP_TEMPLATE_NAME,
+    followUpTemplateLanguage: env.N8N_FOLLOWUP_TEMPLATE_LANGUAGE,
+    lowStockThreshold: env.LOW_STOCK_THRESHOLD,
   },
   speech: {
     digiDays: { token: env.DIGIDAYS_API_TOKEN },
