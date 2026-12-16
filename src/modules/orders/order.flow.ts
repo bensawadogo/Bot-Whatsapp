@@ -10,7 +10,8 @@ import { shortRef } from '../../shared/format';
 import { redactPhone } from '../../shared/phone';
 import * as orderService from './order.service';
 import { OrderStatus } from './order.types';
-import { MSG_ORDER_CANCELLED } from './order.messages';
+import { t, type Lang } from '../../shared/i18n';
+import { getSessionLanguage } from '../../shared/i18n/session.language';
 
 /** Envoi « best effort » : une erreur d'envoi est loguée, jamais propagée. */
 export async function sendSafely(phone: string, text: string): Promise<void> {
@@ -64,27 +65,30 @@ export async function resetFlow(phone: string, message: string): Promise<void> {
  */
 export async function cancelOrder(phone: string): Promise<void> {
   const session = await sessionManager.getSession(phone);
-  let message = MSG_ORDER_CANCELLED;
+  const lang = await getSessionLanguage(phone);
+  let message = t(lang, 'order.cancelled');
   if (session.currentOrderId) {
-    message = await cancelLinkedOrder(session.currentOrderId);
+    message = await cancelLinkedOrder(session.currentOrderId, lang);
   }
   await sessionManager.updateSession(phone, { cart: [], lastOrderId: undefined });
   await resetFlow(phone, message);
 }
 
 /** Tente d'annuler la commande liée ; retourne le message à envoyer au client. */
-async function cancelLinkedOrder(orderId: string): Promise<string> {
+async function cancelLinkedOrder(orderId: string, lang: Lang): Promise<string> {
   const ref = shortRef(orderId);
   try {
     if (await orderService.cancelOrderAndRestock(orderId, [OrderStatus.PENDING])) {
-      return `Commande ${ref} annulée. Tapez « catalogue » pour recommencer.`;
+      return t(lang, 'order.cancelledRef', { ref });
     }
     const order = await orderService.getOrderById(orderId);
     if (order && order.status !== OrderStatus.CANCELLED) {
-      return `Votre commande ${ref} est déjà ${order.status === OrderStatus.PAID ? 'payée' : 'validée'} et ne peut pas être annulée ici. Contactez le commerçant (tapez « aide »).`;
+      return t(lang, order.status === OrderStatus.PAID ? 'order.cannotCancelPaid' : 'order.cannotCancelValidated', {
+        ref,
+      });
     }
   } catch (err) {
     logger.warn(`Annulation ${orderId} : ${String(err)}`);
   }
-  return MSG_ORDER_CANCELLED;
+  return t(lang, 'order.cancelled');
 }

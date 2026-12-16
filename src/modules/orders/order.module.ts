@@ -24,7 +24,9 @@ import { handleCartReview, handleQuantity } from './order.cart';
 import { handleAddress, handleConfirmation } from './order.checkout';
 import type { PaymentInitiator } from './order.finalize';
 import { cancelOrder, resetFlow } from './order.flow';
-import { MSG_WAIT, PROCESSING_ORDER } from './order.messages';
+import { PROCESSING_ORDER } from './order.messages';
+import { t } from '../../shared/i18n';
+import { getSessionLanguage } from '../../shared/i18n/session.language';
 
 export class OrderModule {
   constructor(private readonly payment: PaymentInitiator = new PaymentModule()) {}
@@ -53,10 +55,10 @@ export class OrderModule {
         await handleConfirmation(this.payment, phone, normalized);
         break;
       case PROCESSING_ORDER:
-        await messageSender.sendText(phone, MSG_WAIT);
+        await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'order.wait'));
         break;
       default:
-        await resetFlow(phone, 'Recommençons : tapez « catalogue » et choisissez un produit.');
+        await resetFlow(phone, t(await getSessionLanguage(phone), 'order.restart'));
         break;
     }
   }

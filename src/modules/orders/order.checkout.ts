@@ -8,15 +8,14 @@ import { KEYWORDS_PAY_COD, KEYWORDS_PAY_MOBILE_MONEY, isKeyword } from '../../sh
 import { OrderFlowState, PaymentMethod } from './order.types';
 import { finalizeOrder, type PaymentInitiator } from './order.finalize';
 import { formatRecapMessage } from './order.messages';
+import { t } from '../../shared/i18n';
+import { getSessionLanguage } from '../../shared/i18n/session.language';
 
 /** Sous-état CONFIRM_ADDRESS : enregistre l'adresse puis affiche le récapitulatif. */
 export async function handleAddress(phone: string, message: string): Promise<void> {
   const address = message.trim();
   if (address.length < 5) {
-    await messageSender.sendText(
-      phone,
-      'Adresse trop courte : précisez quartier et ville (ex : « Médina, Dakar, près du marché »).',
-    );
+    await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'order.addressTooShort'));
     return;
   }
   await sessionManager.updateSession(phone, { orderAddress: address, orderFlow: OrderFlowState.CONFIRM_ORDER });
@@ -26,7 +25,8 @@ export async function handleAddress(phone: string, message: string): Promise<voi
 /** Récapitulatif complet + choix du mode de paiement (COD ou Mobile Money). */
 async function askPaymentMethod(phone: string): Promise<void> {
   const session = await sessionManager.getSession(phone);
-  await messageSender.sendText(phone, formatRecapMessage(session.cart ?? [], session.orderAddress ?? ''));
+  const lang = await getSessionLanguage(phone);
+  await messageSender.sendText(phone, formatRecapMessage(session.cart ?? [], session.orderAddress ?? '', lang));
 }
 
 /** Sous-état CONFIRM_ORDER : COD (1) ou Mobile Money (2). */
@@ -43,5 +43,5 @@ export async function handleConfirmation(
     await finalizeOrder(payment, phone, PaymentMethod.MOBILE_MONEY);
     return;
   }
-  await messageSender.sendText(phone, 'Répondez « 1 » (à la livraison) ou « 2 » (Mobile Money), ou « annuler ».');
+  await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'order.payChoiceInvalid'));
 }

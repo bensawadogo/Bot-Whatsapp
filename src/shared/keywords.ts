@@ -35,6 +35,8 @@ export const KEYWORDS_MENU = ['menu', 'accueil', 'salut', 'bonjour', 'bonsoir', 
 export const KEYWORDS_ESCALATION = ['aide', 'humain', 'agent'] as const;
 /** Annulation (commande, paiement, navigation). */
 export const KEYWORDS_CANCEL = ['annuler', 'cancel'] as const;
+/** Menu de choix de la langue (Français / Mooré / Dioula), tous états. */
+export const KEYWORDS_LANGUAGE = ['langue', 'langues', 'language'] as const;
 /** Déclenchement de l'onboarding commerçant guidé. */
 export const KEYWORD_ONBOARDING = 'activer';
 

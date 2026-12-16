@@ -256,6 +256,8 @@ model ContactPreference {
   marketingOptOutAt DateTime?
   /// Mot-clé utilisé (STOP, ARRET...) — traçabilité
   optOutKeyword     String?
+  /// Langue préférée du client : fr | mos (mooré) | dyu (dioula) — null = défaut commerçant
+  language          String?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 

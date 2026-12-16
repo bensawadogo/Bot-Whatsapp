@@ -16,7 +16,9 @@ import {
 } from '../../shared/keywords';
 import { OrderFlowState, type CartItem } from './order.types';
 import { resetFlow } from './order.flow';
-import { MAX_QUANTITY, MSG_EMPTY_CART, MSG_SESSION_EXPIRED, formatCartMessage } from './order.messages';
+import { MAX_QUANTITY, formatCartMessage } from './order.messages';
+import { t } from '../../shared/i18n';
+import { getSessionLanguage } from '../../shared/i18n/session.language';
 
 /** « modifier 2 3 » (ou « modifier 2 x3 ») → quantité de la ligne 2 = 3. */
 const EDIT_LINE_RE = /^modifier\s+(\d{1,2})\s+(?:x)?(\d{1,2})$/;
@@ -28,14 +30,15 @@ export async function handleQuantity(phone: string, normalized: string): Promise
   // « 3 » ou « 3 sacs » acceptés ; « 2.5 », « -1 », « deux » refusés.
   const match = /^(\d{1,3})(?:\s|$)/.exec(normalized);
   const quantity = match ? Number(match[1]) : NaN;
+  const lang = await getSessionLanguage(phone);
   if (!Number.isInteger(quantity) || quantity <= 0 || quantity > MAX_QUANTITY) {
-    await messageSender.sendText(phone, 'Tapez un nombre entre 1 et 99 (ou « annuler »).');
+    await messageSender.sendText(phone, t(lang, 'order.quantityInvalid'));
     return;
   }
 
   const session = await sessionManager.getSession(phone);
   if (!session.pendingProductId) {
-    await resetFlow(phone, MSG_SESSION_EXPIRED);
+    await resetFlow(phone, t(lang, 'order.sessionExpired'));
     return;
   }
 
@@ -43,7 +46,7 @@ export async function handleQuantity(phone: string, normalized: string): Promise
   if (!product || product.stock < quantity) {
     await resetFlow(
       phone,
-      `Désolé, « ${product?.name ?? 'ce produit'} » n'est plus disponible en cette quantité. Tapez « catalogue ».`,
+      t(lang, 'order.unavailableQuantity', { product: product?.name ?? t(lang, 'order.thisProduct') }),
     );
     return;
   }
@@ -85,29 +88,31 @@ export async function handleCartReview(phone: string, normalized: string): Promi
 }
 
 async function checkout(phone: string, cart: CartItem[]): Promise<void> {
+  const lang = await getSessionLanguage(phone);
   if (cart.length === 0) {
-    await messageSender.sendText(phone, MSG_EMPTY_CART);
+    await messageSender.sendText(phone, t(lang, 'order.emptyCart'));
     return;
   }
   await sessionManager.updateSession(phone, { orderFlow: OrderFlowState.CONFIRM_ADDRESS });
-  await messageSender.sendText(phone, 'Quelle est l’adresse de livraison ? (quartier, ville, point de repère)');
+  await messageSender.sendText(phone, t(lang, 'order.askAddress'));
 }
 
 /** Retour au catalogue sans perdre le panier en cours. */
 async function backToCatalog(phone: string): Promise<void> {
   await sessionManager.setState(phone, ConversationStateEnum.BROWSING_CATALOG);
-  await messageSender.sendText(phone, 'Tapez « catalogue » puis le numéro d’un produit pour l’ajouter au panier.');
+  await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'order.backToCatalog'));
 }
 
 async function clearCart(phone: string): Promise<void> {
   await sessionManager.updateSession(phone, { cart: [] });
-  await messageSender.sendText(phone, 'Panier vidé. Tapez « catalogue » pour recommencer.');
+  await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'order.cartCleared'));
 }
 
 async function editCartLine(phone: string, cart: CartItem[], index: number, quantity: number): Promise<void> {
+  const lang = await getSessionLanguage(phone);
   const line = cart[index];
   if (!line || quantity < 1 || quantity > MAX_QUANTITY) {
-    await messageSender.sendText(phone, 'Format : « modifier N Q » (ex : « modifier 2 3 »), Q entre 1 et 99.');
+    await messageSender.sendText(phone, t(lang, 'order.editFormat'));
     return;
   }
   // Re-vérifie le stock au moment de la modification (il peut avoir changé)
@@ -115,7 +120,7 @@ async function editCartLine(phone: string, cart: CartItem[], index: number, quan
   if (!product || product.stock < quantity) {
     await messageSender.sendText(
       phone,
-      `Désolé, « ${product?.name ?? 'ce produit'} » n'est pas disponible en ${quantity} exemplaire(s).`,
+      t(lang, 'order.notAvailableIn', { product: product?.name ?? t(lang, 'order.thisProduct'), quantity }),
     );
     return;
   }
@@ -137,9 +142,10 @@ async function removeCartLine(phone: string, cart: CartItem[], index: number): P
 async function showCart(phone: string): Promise<void> {
   const session = await sessionManager.getSession(phone);
   const cart = session.cart ?? [];
+  const lang = await getSessionLanguage(phone);
   if (cart.length === 0) {
-    await messageSender.sendText(phone, MSG_EMPTY_CART);
+    await messageSender.sendText(phone, t(lang, 'order.emptyCart'));
     return;
   }
-  await messageSender.sendText(phone, formatCartMessage(cart));
+  await messageSender.sendText(phone, formatCartMessage(cart, lang));
 }

@@ -25,12 +25,15 @@ import { ConversationStateEnum, sessionManager, type ConversationState } from '.
 import { isShopOpen } from './businessHours';
 import { normalizePhone, redactPhone, samePhone } from './phone';
 import { handleOptOutKeyword } from './meta.compliance';
+import { LANGUAGE_NAMES, languageFromChoice, languageMenu, t, type Lang } from './i18n';
+import { resolveLanguage, setLanguage } from './i18n/language.service';
 import {
   KEYWORDS_CANCEL,
   KEYWORDS_ESCALATION,
   KEYWORDS_INTENT_CATALOG,
   KEYWORDS_INTENT_ORDER,
   KEYWORDS_INTENT_PAYMENT,
+  KEYWORDS_LANGUAGE,
   KEYWORDS_MENU,
   KEYWORD_ONBOARDING,
   isKeyword,
@@ -49,6 +52,8 @@ interface IncomingContext {
   text: string;
   normalized: string;
   session: ConversationState;
+  /** Langue du client (session → base → défaut commerçant → français). */
+  lang: Lang;
 }
 
 type StateHandler = (ctx: IncomingContext) => Promise<void>;
@@ -66,7 +71,7 @@ export class ConversationRouter {
 
   /** Table de dispatch : état de session → handler. */
   private readonly stateHandlers: Partial<Record<ConversationStateEnum, StateHandler>> = {
-    [ConversationStateEnum.IDLE]: (ctx) => this.handleIdle(ctx.phone, ctx.normalized, ctx.text),
+    [ConversationStateEnum.IDLE]: (ctx) => this.handleIdle(ctx.phone, ctx.normalized, ctx.text, ctx.lang),
     [ConversationStateEnum.BROWSING_CATALOG]: async (ctx) => {
       await sessionManager.resetUnknownCount(ctx.phone);
       await this.catalog.handle(ctx.phone, ctx.text);
@@ -81,10 +86,11 @@ export class ConversationRouter {
     },
     [ConversationStateEnum.COMPLETED]: async (ctx) => {
       // Remerciement puis retour à l'accueil
-      await messageSender.sendText(ctx.phone, 'Merci pour votre commande ! Tapez "menu" pour recommencer.');
+      await messageSender.sendText(ctx.phone, t(ctx.lang, 'router.completed'));
       await sessionManager.setState(ctx.phone, ConversationStateEnum.IDLE);
     },
     [ConversationStateEnum.AGENT_ESCALATION]: (ctx) => this.agent.handle(ctx.phone, ctx.text),
+    [ConversationStateEnum.CHOOSING_LANGUAGE]: (ctx) => this.handleLanguageChoice(ctx.phone, ctx.normalized, ctx.lang),
   };
 
   constructor(
@@ -120,16 +126,14 @@ export class ConversationRouter {
 
     // 0bis. Désinscription marketing (STOP) : prioritaire sur tout état, y compris une commande en cours.
     if (await handleOptOutKeyword(phone, text)) {
-      await messageSender.sendText(
-        phone,
-        'Vous êtes désinscrit(e) de nos messages promotionnels. Vos commandes en cours ne sont pas affectées. Tapez « menu » pour revenir.',
-      );
+      await messageSender.sendText(phone, t(await resolveLanguage(phone), 'router.optOut'));
       return;
     }
 
     // 1. Mots-clés globaux — prioritaires sur l'état courant
     const session = await sessionManager.getSession(phone);
-    if (await this.handleGlobalCommand(phone, normalized, session)) return;
+    const lang = await resolveLanguage(phone, session);
+    if (await this.handleGlobalCommand(phone, normalized, session, lang)) return;
 
     // 2. Routage selon l'état courant
     logger.debug(`Routage ${redactPhone(phone)} [${session.state}] type=${type || 'text'}`);
@@ -139,7 +143,7 @@ export class ConversationRouter {
     if (session.state === ConversationStateEnum.IDLE) {
       const merchantConfig = await configService.getConfig();
       if (!isShopOpen(new Date(), merchantConfig)) {
-        await this.sendClosedMessage(phone, merchantConfig);
+        await this.sendClosedMessage(phone, merchantConfig, lang);
         return;
       }
     }
@@ -148,10 +152,10 @@ export class ConversationRouter {
     if (!handler) {
       logger.warn(`État inattendu ${session.state} pour ${redactPhone(phone)} — retour à l'accueil`);
       await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-      await this.sendMainMenu(phone);
+      await this.sendMainMenu(phone, lang);
       return;
     }
-    await handler({ phone, text, normalized, session });
+    await handler({ phone, text, normalized, session, lang });
   }
 
   /**
@@ -182,16 +186,23 @@ export class ConversationRouter {
     return false;
   }
 
-  /** Commandes globales (menu / agent / annuler). Retourne true si traitée. */
+  /** Commandes globales (menu / langue / agent / annuler). Retourne true si traitée. */
   private async handleGlobalCommand(
     phone: string,
     normalized: string,
     session: ConversationState,
+    lang: Lang,
   ): Promise<boolean> {
     if (isKeyword(normalized, KEYWORDS_MENU)) {
       await sessionManager.setState(phone, ConversationStateEnum.IDLE);
       await sessionManager.resetUnknownCount(phone);
-      await this.sendMainMenu(phone);
+      await this.sendMainMenu(phone, lang);
+      return true;
+    }
+    if (isKeyword(normalized, KEYWORDS_LANGUAGE)) {
+      await sessionManager.setState(phone, ConversationStateEnum.CHOOSING_LANGUAGE);
+      await sessionManager.resetUnknownCount(phone);
+      await messageSender.sendText(phone, languageMenu(lang));
       return true;
     }
     if (isKeyword(normalized, KEYWORDS_ESCALATION)) {
@@ -202,10 +213,28 @@ export class ConversationRouter {
     if (isKeyword(normalized, KEYWORDS_CANCEL) && !STATES_HANDLING_CANCEL.has(session.state)) {
       await sessionManager.setState(phone, ConversationStateEnum.IDLE);
       await sessionManager.resetUnknownCount(phone);
-      await messageSender.sendText(phone, 'Aucune commande en cours. Tapez « catalogue » pour voir nos produits.');
+      await messageSender.sendText(phone, t(lang, 'router.nothingToCancel'));
       return true;
     }
     return false;
+  }
+
+  /**
+   * État CHOOSING_LANGUAGE : le client répond 1 (Français), 2 (Mooré) ou
+   * 3 (Dioula). Choix enregistré (base + session) puis menu d'accueil dans
+   * la nouvelle langue. Toute autre réponse ré-affiche le menu « langue ».
+   */
+  private async handleLanguageChoice(phone: string, normalized: string, lang: Lang): Promise<void> {
+    const chosen = languageFromChoice(normalized);
+    if (!chosen) {
+      await messageSender.sendText(phone, `${t(lang, 'language.invalid')}\n\n${languageMenu(lang)}`);
+      return;
+    }
+    await setLanguage(phone, chosen);
+    await sessionManager.setState(phone, ConversationStateEnum.IDLE);
+    await sessionManager.resetUnknownCount(phone);
+    await messageSender.sendText(phone, t(chosen, 'language.changed', { language: LANGUAGE_NAMES[chosen] }));
+    await this.sendMainMenu(phone, chosen);
   }
 
   /**
@@ -213,7 +242,7 @@ export class ConversationRouter {
    * CATALOG → BROWSING_CATALOG ; ORDER/PAYMENT → guidance ;
    * UNKNOWN → menu d'accueil + compteur de blocage (3 → escalade).
    */
-  private async handleIdle(phone: string, normalized: string, text: string): Promise<void> {
+  private async handleIdle(phone: string, normalized: string, text: string, lang: Lang): Promise<void> {
     const intent = this.detectIntent(normalized);
 
     if (intent === 'CATALOG') {
@@ -225,10 +254,7 @@ export class ConversationRouter {
     }
     if (intent === 'ORDER' || intent === 'PAYMENT') {
       await sessionManager.resetUnknownCount(phone);
-      await messageSender.sendText(
-        phone,
-        'Pour commander, tapez d’abord « catalogue » pour voir nos produits, puis répondez avec le numéro du produit qui vous intéresse.',
-      );
+      await messageSender.sendText(phone, t(lang, 'router.orderHint'));
       return;
     }
 
@@ -241,10 +267,10 @@ export class ConversationRouter {
     }
 
     // Message non compris : menu d'accueil + compteur de blocage
-    await this.sendMainMenu(phone);
+    await this.sendMainMenu(phone, lang);
     const unknownCount = await sessionManager.incrementUnknownCount(phone);
     if (unknownCount >= MAX_UNKNOWN_BEFORE_ESCALATION) {
-      await messageSender.sendText(phone, 'Je n’ai pas bien compris. Je vous transfère à un agent humain.');
+      await messageSender.sendText(phone, t(lang, 'router.stuck'));
       await this.agent.escalateToHuman(phone, EscalationReason.BOT_STUCK);
     }
   }
@@ -258,38 +284,32 @@ export class ConversationRouter {
   }
 
   /** Menu principal — texte simple numéroté (lisible en 2G, sans boutons lourds). */
-  private async sendMainMenu(phone: string): Promise<void> {
-    await messageSender.sendText(
-      phone,
-      [
-        'Bienvenue chez notre boutique ! 👋',
-        '',
-        '1. « catalogue » — voir les produits et prix',
-        '2. « commander » — passer une commande',
-        '3. « aide » — parler à un agent humain',
-        '',
-        'À tout moment : « menu » pour revenir ici.',
-      ].join('\n'),
-    );
+  private async sendMainMenu(phone: string, lang: Lang): Promise<void> {
+    await messageSender.sendText(phone, t(lang, 'router.mainMenu'));
   }
 
   /** Message boutique fermée (horaires Phase 6) — informatif, urgence possible. */
   private async sendClosedMessage(
     phone: string,
     merchantConfig: Awaited<ReturnType<typeof configService.getConfig>>,
+    lang: Lang,
   ): Promise<void> {
     const { openHour, closeHour, closedMessage } = merchantConfig;
     const hours =
       openHour !== undefined && closeHour !== undefined
-        ? `Nos horaires : ${String(openHour).padStart(2, '0')}h — ${String(closeHour).padStart(2, '0')}h.`
+        ? t(lang, 'router.closed.hours', {
+            open: String(openHour).padStart(2, '0'),
+            close: String(closeHour).padStart(2, '0'),
+          })
         : '';
+    // Message personnalisé du commerçant : envoyé tel quel (il choisit sa langue).
     const message =
       closedMessage?.trim() ||
       [
-        '🛍 La boutique est fermée pour le moment.',
+        t(lang, 'router.closed.title'),
         hours,
-        'Vous pourrez commander dès l’ouverture — tapez « menu ».',
-        'Urgence ? Tapez « aide » pour parler à un agent.',
+        t(lang, 'router.closed.later'),
+        t(lang, 'router.closed.urgent'),
       ]
         .filter(Boolean)
         .join('\n');
@@ -299,8 +319,8 @@ export class ConversationRouter {
   /**
    * Détection d'intention à l'état IDLE.
    * Mots-clés français courants + variantes sans accents (SMS / fautes
-   * fréquentes) — les langues locales (wolof, dioula...) seront ajoutées en
-   * Phase 6 (docs/TODO.md).
+   * fréquentes). Mots-clés en mooré / dioula : à fournir par un locuteur
+   * natif (Phase 6, docs/TODO.md) — le menu « langue » se choisit par chiffre.
    */
   private detectIntent(normalized: string): Intent {
     const words = normalized.split(/\s+/);

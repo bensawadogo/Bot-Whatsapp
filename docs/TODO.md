@@ -116,7 +116,10 @@ Ce fichier est le backlog de référence du projet AfriBot. Chaque tâche est su
 
 ## PHASE 6 — Optimisations Afrique (Continu)
 
-- [ ] Ajouter le support multilingue : français, wolof, dioula, mooré, haoussa
+- [x] Multilingue étape 1 — messages client centralisés + choix de langue par client : `src/shared/i18n/` (`t(lang, clé, vars)`, interpolation `{placeholder}`, repli français si valeur vide ; clés typées, une clé manquante dans un catalogue = erreur de compilation), catalogues `fr.ts` / `mos.ts` (mooré) / `dyu.ts` (dioula), colonne `contact_preferences.language` (migration `20261215000000_contact_language`), cache dans la session Redis, défaut = `defaultLanguage` du commerçant ; mot-clé global « langue » / « language » → menu 1 Français, 2 Mooré, 3 Dioula (état `CHOOSING_LANGUAGE`). Migrés : router, catalogue, commande, `payment.module.ts`
+- [ ] Multilingue — écrire les textes mooré (`src/shared/i18n/mos.ts`) et dioula (`dyu.ts`) avec un locuteur natif (aucune traduction automatique ; garder placeholders et mots-clés « catalogue », « menu »…)
+- [ ] Multilingue — migrer les messages client restants : `payment.direct.ts` (instructions de virement), instructions PawaPay (`payment.providers.ts`), `payment.webhook.handler.ts` (reçu), livraison (`delivery.notify.ts`, `delivery.confirm.ts`, `delivery.feedback.ts`), agent (`agent.module.ts`), STOP/opt-out (`meta.optout.ts`), description de liste dans `sender.ts`, messages d'erreur de stock (`order.service.ts`)
+- [ ] Multilingue — mots-clés d'intention en mooré / dioula (fournis par un locuteur natif) + wolof, haoussa
 - [ ] Implémenter le fallback SMS si WhatsApp non lu après 4h
 - [ ] Implémenter des messages ultra-légers (texte brut si 2G détectée)
 - [ ] Implémenter un mode hors-ligne partiel (queue Redis si serveur instable)

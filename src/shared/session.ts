@@ -24,6 +24,8 @@ export enum ConversationStateEnum {
   AWAITING_PAYMENT = 'AWAITING_PAYMENT',
   COMPLETED = 'COMPLETED',
   AGENT_ESCALATION = 'AGENT_ESCALATION',
+  /** Menu « langue » affiché, en attente du chiffre (1 Français, 2 Mooré, 3 Dioula). */
+  CHOOSING_LANGUAGE = 'CHOOSING_LANGUAGE',
   // --- Onboarding commerçant guidé par bot (MODULE 4 — chemin B) ---
   ONBOARDING_NAME = 'ONBOARDING_NAME',
   ONBOARDING_HOURS_OPEN = 'ONBOARDING_HOURS_OPEN',
@@ -83,6 +85,11 @@ export interface ConversationState {
   unknownCount?: number | undefined;
   /** Données collectées pendant l'onboarding guidé (MODULE 4). */
   onboarding?: OnboardingDraft | undefined;
+  /**
+   * Langue du client (cache de contact_preferences.language, voir
+   * shared/i18n/language.service.ts) : 'fr' | 'mos' | 'dyu'.
+   */
+  language?: string | undefined;
 }
 
 // ---------------------------------------------------------------------------
