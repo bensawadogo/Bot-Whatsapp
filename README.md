@@ -49,11 +49,12 @@ AfriBot est un bot WhatsApp fonctionnant à 100 % sur la **Cloud API Meta offici
 - ✅ Dashboard commerçant : API stats/commandes/catalogue/config + UI minimale web (`public/dashboard/`) avec authentification JWT
 - ✅ Horaires d'ouverture (message « fermé » automatique, fuseau horaire + plage de nuit)
 - ✅ Onboarding conversationnel guidé
+- ✅ Multilingue, étape 1 : messages client centralisés (`src/shared/i18n/`) et choix de langue par client (mot-clé « langue » → 1 Français, 2 Mooré, 3 Dioula), mémorisé par numéro. **Textes mooré et dioula à écrire par un locuteur natif** : tant qu'ils sont vides, le bot répond en français
 - ✅ Support voix : disponibilité des providers de transcription (DigiDays primaire, SmilGo fallback) — transcription complète **à venir**
 
 ### À venir 🔜
 
-- 🔜 Multilingue (wolof, dioula, mooré, haoussa…)
+- 🔜 Multilingue, suite : traductions mooré / dioula (locuteur natif), mots-clés dans ces langues, messages paiement direct / livraison / agent encore en français, autres langues (wolof, haoussa…)
 - 🔜 Automatisations n8n (rapports journalier/hebdo, alertes stock bas, relances 24 h, broadcasts opt-in) — le service est dans la stack, les workflows restent à créer
 - 🔜 Fallback SMS si WhatsApp non lu, messages ultra-légers auto-adaptés aux réseaux 2G, mode hors-ligne partiel
 - 🔜 Mode SaaS multi-clients (le projet est **mono-commerçant** par déploiement)
@@ -158,7 +159,7 @@ Voir [docs/TODO.md](./docs/TODO.md) pour le backlog détaillé. État honnête :
 - **Phase 3** (support humain Chatwoot) : ✅ terminé
 - **Phase 4** (automatisations n8n) : 🔜 service dans la stack, workflows à créer
 - **Phase 5** (dashboard, SaaS) : ◐ backend des API fait + UI minimale ; dashboard complet et mode multi-clients **à venir**
-- **Phase 6** (optimisations Afrique) : ◐ horaires + voix (disponibilité providers) faits ; multilingue, fallback SMS, notes vocales **à venir**
+- **Phase 6** (optimisations Afrique) : ◐ horaires + voix (disponibilité providers) + multilingue étape 1 (catalogue de messages, choix de langue) faits ; traductions mooré / dioula, fallback SMS, notes vocales **à venir**
 
 ## Documentation
 

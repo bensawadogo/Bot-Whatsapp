@@ -18,6 +18,8 @@ import { messageSender } from '../../shared/sender';
 import { formatPrice, shortRef } from '../../shared/format';
 import { redactPhone } from '../../shared/phone';
 import { notifyMerchant } from '../../shared/merchant.notifier';
+import { t } from '../../shared/i18n';
+import { getSessionLanguage } from '../../shared/i18n/session.language';
 import { configService, type MerchantConfigView } from '../../shared/config.service';
 import {
   ConversationStateEnum,
@@ -68,10 +70,7 @@ export class PaymentModule {
     }
 
     logger.debug(`PaymentModule.handle(${redactPhone(phone)}) : message non reconnu`);
-    return messageSender.sendText(
-      phone,
-      'Votre paiement est en cours. Répondez « relancer » pour un nouveau lien, ou « annuler » pour annuler.',
-    );
+    return messageSender.sendText(phone, t(session.language, 'payment.inProgress'));
   }
 
   /** Détecte le fournisseur de paiement depuis la config (CinetPay → FedaPay). */
@@ -101,7 +100,7 @@ export class PaymentModule {
   async initiatePayment(phone: string, orderId: string): Promise<void> {
     if (!orderId) {
       await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-      await messageSender.sendText(phone, 'Session expirée. Tapez « catalogue » pour recommencer.');
+      await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'order.sessionExpired'));
       return;
     }
 
@@ -110,7 +109,7 @@ export class PaymentModule {
       if (!order) {
         logger.warn(`initiatePayment : commande ${orderId} introuvable (${redactPhone(phone)})`);
         await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-        await messageSender.sendText(phone, 'Commande introuvable. Tapez « catalogue » pour recommencer.');
+        await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'payment.orderNotFound'));
         return;
       }
       if (!(await this.ensurePayable(phone, order))) return;
@@ -127,25 +126,20 @@ export class PaymentModule {
       }
     } catch (err) {
       logger.error(`initiatePayment ${redactPhone(phone)} / ${orderId} : ${String(err)}`);
-      await messageSender.sendText(
-        phone,
-        'Impossible de générer le lien de paiement. Réessayez plus tard ou tapez « aide ».',
-      );
+      await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'payment.linkError'));
     }
   }
 
   /** Refuse de (re)lancer un paiement si la commande n'est plus payable. */
   private async ensurePayable(phone: string, order: Order): Promise<boolean> {
     const ref = shortRef(order.id);
+    const lang = await getSessionLanguage(phone);
     if (order.status !== OrderStatus.PENDING) {
-      await messageSender.sendText(
-        phone,
-        `La commande #${ref} n'est plus en attente de paiement (statut : ${order.status}).`,
-      );
+      await messageSender.sendText(phone, t(lang, 'payment.notPending', { ref, status: order.status }));
       return false;
     }
     if (await paymentService.hasSuccessfulPayment(order.id)) {
-      await messageSender.sendText(phone, `✅ La commande #${ref} est déjà payée. Merci !`);
+      await messageSender.sendText(phone, t(lang, 'payment.alreadyPaid', { ref }));
       return false;
     }
     return true;
@@ -156,9 +150,7 @@ export class PaymentModule {
     const ref = shortRef(order.id);
     await messageSender.sendText(
       phone,
-      `💵 Paiement à la LIVRAISON pour la commande #${ref}.\n` +
-        `Préparez ${formatPrice(order.total)} — le livreur vous les collecte.\n\n` +
-        'Tapez « annuler » pour annuler.',
+      t(await getSessionLanguage(phone), 'payment.cod', { ref, total: formatPrice(order.total) }),
     );
     await notifyMerchant(`💵 Commande COD #${ref} — ${formatPrice(order.total)} — ${phone}`);
   }
@@ -207,8 +199,12 @@ export class PaymentModule {
     const label = provider === PaymentProvider.CINETPAY ? 'CinetPay' : 'FedaPay';
     await messageSender.sendText(
       phone,
-      `💳 ${label}\nPour régler votre commande #${ref} (${formatPrice(order.total)}),\n` +
-        `cliquez sur le lien ci-dessous :\n${paymentUrl}\n\nRépondez « relancer » si le lien ne fonctionne pas.`,
+      t(await getSessionLanguage(phone), 'payment.link', {
+        provider: label,
+        ref,
+        total: formatPrice(order.total),
+        url: paymentUrl,
+      }),
     );
     await notifyMerchant(
       `💳 Paiement en attente — commande #${ref} — ${formatPrice(order.total)} — ${phone}`,
@@ -262,19 +258,17 @@ export class PaymentModule {
 async function cancelPaymentAndOrder(phone: string, orderId?: string): Promise<void> {
   if (!orderId) {
     await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-    await messageSender.sendText(phone, 'Aucune commande en cours. Tapez « catalogue » pour commencer.');
+    await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'payment.noOrder'));
     return;
   }
+  const lang = await getSessionLanguage(phone);
   const cancelled = await orderService.cancelOrderAndRestock(orderId);
   if (!cancelled) {
     logger.warn(`cancelPaymentAndOrder : commande ${orderId} non annulable`);
-    await messageSender.sendText(
-      phone,
-      `La commande #${shortRef(orderId)} ne peut plus être annulée (déjà payée ou traitée). Tapez « aide » pour contacter la boutique.`,
-    );
+    await messageSender.sendText(phone, t(lang, 'payment.cannotCancel', { ref: shortRef(orderId) }));
     return;
   }
   await paymentService.failPendingForOrder(orderId);
   await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-  await messageSender.sendText(phone, 'Paiement annulé. Commande annulée. Tapez « catalogue » pour recommencer.');
+  await messageSender.sendText(phone, t(lang, 'payment.cancelled'));
 }

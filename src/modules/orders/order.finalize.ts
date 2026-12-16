@@ -16,9 +16,9 @@ import * as orderService from './order.service';
 import { trackCampaignConversion } from '../campaigns/campaign.service';
 import { OrderStatus, PaymentMethod, type CartItem, type Order } from './order.types';
 import { notifyMerchant, resetFlow, sendSafely } from './order.flow';
+import { t, type Lang } from '../../shared/i18n';
+import { getSessionLanguage } from '../../shared/i18n/session.language';
 import {
-  MSG_SESSION_EXPIRED,
-  MSG_WAIT,
   PROCESSING_ORDER,
   formatCodConfirmation,
   formatMerchantCodNotice,
@@ -51,8 +51,9 @@ export async function finalizeOrder(
 
 async function processOrder(payment: PaymentInitiator, phone: string, paymentMethod: PaymentMethod): Promise<void> {
   const session = await sessionManager.getSession(phone);
+  const lang = await getSessionLanguage(phone);
   if (session.orderFlow === PROCESSING_ORDER) {
-    await messageSender.sendText(phone, MSG_WAIT);
+    await messageSender.sendText(phone, t(lang, 'order.wait'));
     return;
   }
 
@@ -61,16 +62,16 @@ async function processOrder(payment: PaymentInitiator, phone: string, paymentMet
   if (cart.length === 0 && alreadyCreated) {
     // Double confirmation : la 1re exécution a déjà créé la commande et vidé
     // le panier. On ne touche PAS à la session (pas de resetFlow).
-    await sendSafely(phone, `Votre commande ${shortRef(alreadyCreated)} est déjà enregistrée ✅`);
+    await sendSafely(phone, t(lang, 'order.alreadyRecorded', { ref: shortRef(alreadyCreated) }));
     return;
   }
   if (cart.length === 0 || !session.orderAddress) {
-    await resetFlow(phone, MSG_SESSION_EXPIRED);
+    await resetFlow(phone, t(lang, 'order.sessionExpired'));
     return;
   }
 
   await sessionManager.updateSession(phone, { orderFlow: PROCESSING_ORDER });
-  const order = await createOrderFromCart(phone, cart, session.orderAddress, paymentMethod);
+  const order = await createOrderFromCart(phone, cart, session.orderAddress, paymentMethod, lang);
   if (!order) return;
 
   // À partir d'ici la commande EXISTE : plus aucun échec ne doit la « défaire ».
@@ -79,9 +80,9 @@ async function processOrder(payment: PaymentInitiator, phone: string, paymentMet
 
   const summary = cart.map((c) => `${c.name} x${c.quantity}`).join(', ');
   if (paymentMethod === PaymentMethod.COD) {
-    await confirmCodOrder(phone, order, summary);
+    await confirmCodOrder(phone, order, summary, lang);
   } else {
-    await startMobileMoneyPayment(payment, phone, order, summary);
+    await startMobileMoneyPayment(payment, phone, order, summary, lang);
   }
 }
 
@@ -91,6 +92,7 @@ async function createOrderFromCart(
   cart: CartItem[],
   address: string,
   paymentMethod: PaymentMethod,
+  lang: Lang,
 ): Promise<Order | null> {
   try {
     return await orderService.createOrder({
@@ -105,9 +107,7 @@ async function createOrderFromCart(
     await sessionManager.updateSession(phone, { orderFlow: undefined, state: ConversationStateEnum.IDLE });
     await sendSafely(
       phone,
-      stockIssue
-        ? `Désolé : ${(err as Error).message}. Tapez « catalogue » pour recommencer.`
-        : 'Une erreur est survenue. Tapez « catalogue » pour recommencer.',
+      stockIssue ? t(lang, 'order.stockError', { error: (err as Error).message }) : t(lang, 'order.genericError'),
     );
     return null;
   }
@@ -139,7 +139,7 @@ function trackConversion(phone: string, orderId: string): void {
   });
 }
 
-async function confirmCodOrder(phone: string, order: Order, summary: string): Promise<void> {
+async function confirmCodOrder(phone: string, order: Order, summary: string, lang: Lang): Promise<void> {
   const ref = shortRef(order.id);
   try {
     await orderService.updateOrderStatus(order.id, OrderStatus.CONFIRMED);
@@ -147,7 +147,7 @@ async function confirmCodOrder(phone: string, order: Order, summary: string): Pr
     logger.error(`Confirmation COD de la commande ${order.id} échouée : ${String(err)}`);
   }
   await notifyMerchant(formatMerchantCodNotice(ref, summary, order.total, phone));
-  await sendSafely(phone, formatCodConfirmation(ref, order.total));
+  await sendSafely(phone, formatCodConfirmation(ref, order.total, lang));
 }
 
 async function startMobileMoneyPayment(
@@ -155,6 +155,7 @@ async function startMobileMoneyPayment(
   phone: string,
   order: Order,
   summary: string,
+  lang: Lang,
 ): Promise<void> {
   const ref = shortRef(order.id);
   await notifyMerchant(formatMerchantMobileMoneyNotice(ref, summary, order.total, phone));
@@ -162,9 +163,6 @@ async function startMobileMoneyPayment(
     await payment.initiatePayment(phone, order.id);
   } catch (err) {
     logger.error(`Initiation du paiement de ${order.id} échouée : ${String(err)}`);
-    await sendSafely(
-      phone,
-      `Votre commande ${ref} est enregistrée, mais le lien de paiement n’a pas pu être généré. Répondez « relancer » dans un instant.`,
-    );
+    await sendSafely(phone, t(lang, 'order.paymentLinkFailed', { ref }));
   }
 }

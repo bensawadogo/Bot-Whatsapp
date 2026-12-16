@@ -26,6 +26,8 @@ import {
   isKeyword,
   normalizeInput,
 } from '../../shared/keywords';
+import { t } from '../../shared/i18n';
+import { getSessionLanguage } from '../../shared/i18n/session.language';
 import * as catalogService from './catalog.service';
 import type { Product } from './catalog.types';
 
@@ -66,12 +68,13 @@ export class CatalogModule {
   /** Envoie la liste produits paginée (pagination SQL — scalable, message léger 2G/3G). */
   async sendCatalog(phone: string, page = 0): Promise<void> {
     const requested = Math.max(0, Math.floor(page));
+    const lang = await getSessionLanguage(phone);
     let paged = await catalogService.listProductsPaginated({
       page: requested + 1,
       limit: PRODUCTS_PER_PAGE,
     });
     if (paged.total === 0) {
-      await messageSender.sendText(phone, 'Aucun produit disponible pour le moment.');
+      await messageSender.sendText(phone, t(lang, 'catalog.empty'));
       return;
     }
 
@@ -93,16 +96,23 @@ export class CatalogModule {
       ...(product.description !== '' && { description: product.description.slice(0, 60) }),
     }));
 
-    const pageHint = totalPages > 1 ? ` (page ${safePage + 1}/${totalPages} — « suivant » / « precedent »)` : '';
-    await messageSender.sendList(phone, `Notre catalogue${pageHint}`, items);
+    const pageHint = totalPages > 1 ? t(lang, 'catalog.pageHint', { page: safePage + 1, pages: totalPages }) : '';
+    await messageSender.sendList(phone, `${t(lang, 'catalog.title')}${pageHint}`, items);
   }
 
   /** Envoie le détail produit : photo compressée + prix + stock + boutons. */
   async sendProductDetail(phone: string, product: Product): Promise<void> {
     await sessionManager.updateSession(phone, { pendingProductId: product.id });
 
-    const stockHint = product.stock > 0 ? `En stock : ${product.stock}` : 'Rupture de stock';
-    const detail = `${product.name}\n\n${product.description}\n\nPrix : ${formatPrice(product.price)}\n${stockHint}`;
+    const lang = await getSessionLanguage(phone);
+    const stockHint =
+      product.stock > 0 ? t(lang, 'catalog.inStock', { stock: product.stock }) : t(lang, 'catalog.outOfStock');
+    const detail = t(lang, 'catalog.detail', {
+      name: product.name,
+      description: product.description,
+      price: formatPrice(product.price),
+      stock: stockHint,
+    });
 
     if (product.imageUrl !== '') {
       await messageSender.sendImage(phone, product.imageUrl, detail);
@@ -110,8 +120,10 @@ export class CatalogModule {
       await messageSender.sendText(phone, detail);
     }
 
+    // Libellés des boutons NON traduits : le texte du bouton revient comme
+    // message et doit rester un mot-clé compris (« commander », « retour »).
     const buttons: Button[] = [{ id: 'order', label: 'Commander' }, { id: 'back', label: 'Retour' }];
-    await messageSender.sendButtons(phone, 'Que voulez-vous faire ?', buttons);
+    await messageSender.sendButtons(phone, t(lang, 'catalog.whatNext'), buttons);
   }
 
   /**
@@ -160,7 +172,7 @@ export class CatalogModule {
     }
     if (isKeyword(normalized, KEYWORDS_CATALOG_EXIT)) {
       await sessionManager.setState(phone, ConversationStateEnum.IDLE);
-      await messageSender.sendText(phone, 'Retour au menu. Tapez « catalogue » pour revenir aux produits.');
+      await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'catalog.backToMenu'));
       return true;
     }
     return false;
@@ -169,7 +181,7 @@ export class CatalogModule {
   private async handleSelection(phone: string, selection: number): Promise<void> {
     const product = await this.resolveSelection(phone, selection);
     if (!product) {
-      await messageSender.sendText(phone, 'Numéro inconnu. Tapez « catalogue » pour voir la liste des produits.');
+      await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'catalog.unknownNumber'));
       return;
     }
     await this.sendProductDetail(phone, product);
@@ -178,7 +190,7 @@ export class CatalogModule {
   private async handleOrderRequest(phone: string): Promise<void> {
     const session = await sessionManager.getSession(phone);
     if (!session.pendingProductId) {
-      await messageSender.sendText(phone, 'Choisissez d’abord un produit : tapez son numéro (ex: 1).');
+      await messageSender.sendText(phone, t(await getSessionLanguage(phone), 'catalog.chooseFirst'));
       return;
     }
     await this.startOrder(phone, session.pendingProductId);
@@ -187,12 +199,13 @@ export class CatalogModule {
   /** Démarre le flow de commande : session → ORDERING + sous-état quantité. */
   async startOrder(phone: string, productId: string): Promise<void> {
     const product = await catalogService.getProductById(productId);
+    const lang = await getSessionLanguage(phone);
     if (!product) {
-      await messageSender.sendText(phone, 'Ce produit n\u2019est plus disponible. Tapez « catalogue ».');
+      await messageSender.sendText(phone, t(lang, 'catalog.unavailable'));
       return;
     }
     if (product.stock <= 0) {
-      await messageSender.sendText(phone, `Désolé, « ${product.name} » est en rupture de stock.`);
+      await messageSender.sendText(phone, t(lang, 'catalog.outOfStockNamed', { product: product.name }));
       return;
     }
 
@@ -209,7 +222,7 @@ export class CatalogModule {
 
     await messageSender.sendText(
       phone,
-      `Produit : ${product.name}\nPrix : ${formatPrice(product.price)}\n\nCombien d'exemplaires ? (tapez un nombre, ou « annuler »)`,
+      t(lang, 'catalog.askQuantity', { product: product.name, price: formatPrice(product.price) }),
     );
   }
 
@@ -247,11 +260,9 @@ export class CatalogModule {
       limit: PRODUCTS_PER_PAGE,
     });
     const results = paged.products;
+    const lang = await getSessionLanguage(phone);
     if (results.length === 0) {
-      await messageSender.sendText(
-        phone,
-        'Aucun produit ne correspond. Tapez « catalogue » pour voir toute la liste.',
-      );
+      await messageSender.sendText(phone, t(lang, 'catalog.noMatch'));
       return;
     }
 
@@ -261,6 +272,6 @@ export class CatalogModule {
       title: `${index + 1}. ${product.name} — ${formatPrice(product.price)}`,
       ...(product.description !== '' && { description: product.description.slice(0, 60) }),
     }));
-    await messageSender.sendList(phone, `Résultats pour « ${query} »`, items);
+    await messageSender.sendList(phone, t(lang, 'catalog.results', { query }), items);
   }
 }
