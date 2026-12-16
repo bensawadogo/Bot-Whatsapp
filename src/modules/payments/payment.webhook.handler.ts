@@ -15,6 +15,7 @@ import { OrderStatus } from '../orders/order.types';
 import * as paymentService from './payment.service';
 import { parsePaymentWebhook } from './payment.webhook';
 import { PaymentStatus, type PaymentRecord } from './payment.types';
+import { sendReceiptPdf } from './receipt.service';
 
 const { redactId } = paymentService;
 
@@ -83,7 +84,12 @@ async function handleNonPendingWebhook(payment: PaymentRecord, tag: string): Pro
   );
 }
 
-/** Commande → PAID puis reçu client ; sinon alerte commerçant (pas de reçu). */
+/**
+ * Commande → PAID puis reçu client ; sinon alerte commerçant (pas de reçu).
+ * Le reçu texte part toujours ; le reçu PDF suit en document, au mieux
+ * (en dernier : un échec ou une lenteur ne retarde ni la notification
+ * commerçant ni le changement d'état de la conversation).
+ */
 async function settlePaidOrder(payment: PaymentRecord, tag: string): Promise<void> {
   const paid = await orderService.transitionOrderStatus(payment.orderId, OrderStatus.PAID, [
     OrderStatus.PENDING,
@@ -113,4 +119,5 @@ async function settlePaidOrder(payment: PaymentRecord, tag: string): Promise<voi
   );
   await notifyMerchant(`✅ Paiement reçu — commande #${ref} — ${total} — ${order.phoneNumber}`);
   await sessionManager.setState(order.phoneNumber, ConversationStateEnum.COMPLETED);
+  await sendReceiptPdf(order, payment);
 }

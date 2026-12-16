@@ -163,6 +163,18 @@ const retentionSchema = z.object({
   CONVERSATION_TEXT_RETENTION_DAYS: z.coerce.number().int().min(0).max(3650).default(90),
 });
 
+// Reçus de paiement — PDF joint au reçu texte (léger, pensé 2G/3G)
+const receiptSchema = z.object({
+  /// true (défaut) = un reçu PDF est envoyé en plus du reçu texte après un
+  /// paiement confirmé ; false = reçu texte seul. Valeurs : true/false/1/0.
+  RECEIPT_PDF_ENABLED: z
+    .preprocess(
+      (v) => (v === "" || v === null || v === undefined ? undefined : String(v).trim().toLowerCase()),
+      z.enum(["true", "false", "1", "0"], { error: "RECEIPT_PDF_ENABLED doit valoir true ou false" }).optional(),
+    )
+    .transform((v) => v === undefined || v === "true" || v === "1"),
+});
+
 // ---------------------------------------------------------------------------
 // Fusion des schémas + validation
 // ---------------------------------------------------------------------------
@@ -178,7 +190,8 @@ const envSchema = serverSchema
   .merge(n8nSchema)
   .merge(speechSchema)
   .merge(campaignSchema)
-  .merge(retentionSchema);
+  .merge(retentionSchema)
+  .merge(receiptSchema);
 
 const parsed = envSchema.safeParse(process.env);
 
@@ -327,6 +340,10 @@ export const config = {
   retention: {
     orderPendingExpiryMinutes: env.ORDER_PENDING_EXPIRY_MINUTES,
     conversationTextDays: env.CONVERSATION_TEXT_RETENTION_DAYS,
+  },
+  receipts: {
+    /** Reçu PDF envoyé en plus du reçu texte (RECEIPT_PDF_ENABLED, défaut true). */
+    pdfEnabled: env.RECEIPT_PDF_ENABLED,
   },
 } as const;
 

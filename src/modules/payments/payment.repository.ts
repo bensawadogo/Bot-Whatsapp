@@ -106,6 +106,20 @@ export async function hasSuccessfulPayment(orderId: string): Promise<boolean> {
 }
 
 /**
+ * Dernier paiement encaissé (SUCCESS) d'une commande, avec sa date
+ * d'encaissement (dernière mise à jour) — reçu PDF du dashboard.
+ */
+export async function findSuccessfulPaymentForOrder(
+  orderId: string,
+): Promise<(PaymentRecord & { paidAt: Date }) | null> {
+  const row = await prisma.payment.findFirst({
+    where: { orderId, status: PaymentStatus.SUCCESS },
+    orderBy: { updatedAt: 'desc' },
+  });
+  return row ? { ...toRecord(row), paidAt: row.updatedAt } : null;
+}
+
+/**
  * Compare-and-set PENDING → SUCCESS. Retourne false si le paiement n'était
  * plus PENDING (webhook rejoué, double VALIDER…) : l'appelant ne doit alors
  * RIEN faire (pas de second reçu).

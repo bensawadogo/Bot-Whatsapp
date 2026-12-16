@@ -45,6 +45,7 @@ import {
   failPendingForOrder,
   findPaymentByTransactionId,
   findPendingByOrder,
+  findSuccessfulPaymentForOrder,
   hasSuccessfulPayment,
   markFailedIfPending,
   markSuccessIfPending,
@@ -259,5 +260,23 @@ describe('settleCODPayment', () => {
 
     expect(mockPayment.updateMany).toHaveBeenCalledWith({ where: { transactionId: 'COD-deliv-1' }, data: { status: 'SUCCESS' } });
     expect(mockOrderUpdate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('findSuccessfulPaymentForOrder (reçu PDF dashboard)', () => {
+  it('dernier paiement SUCCESS de la commande, daté de sa dernière mise à jour', async () => {
+    const paidAt = new Date('2026-12-15T14:32:00Z');
+    mockPayment.findFirst.mockResolvedValue({ ...ROW, status: 'SUCCESS', updatedAt: paidAt });
+    const found = await findSuccessfulPaymentForOrder('order-1');
+    expect(mockPayment.findFirst).toHaveBeenCalledWith({
+      where: { orderId: 'order-1', status: PaymentStatus.SUCCESS },
+      orderBy: { updatedAt: 'desc' },
+    });
+    expect(found).toMatchObject({ transactionId: 'TX-1', status: PaymentStatus.SUCCESS, paidAt });
+  });
+
+  it('aucun paiement encaissé → null', async () => {
+    mockPayment.findFirst.mockResolvedValue(null);
+    await expect(findSuccessfulPaymentForOrder('order-1')).resolves.toBeNull();
   });
 });

@@ -317,3 +317,51 @@ describe('enregistrement en arrière-plan', () => {
     expect(c.logConversation).not.toHaveBeenCalled();
   });
 });
+
+describe('sendDocument (reçu PDF)', () => {
+  const PDF = Buffer.from('%PDF-1.4\n%%EOF\n', 'ascii');
+
+  it('POST /message/sendMedia en document base64 (mimetype, nom, légende) puis journalise', async () => {
+    await expect(
+      sender.sendDocument(TO, { data: PDF, fileName: 'recu-ab12cd34.pdf', mimetype: 'application/pdf', caption: 'Reçu' }),
+    ).resolves.toBe(true);
+    expect(mockHttpPost).toHaveBeenCalledWith(`/message/sendMedia/${INSTANCE}`, {
+      number: TO,
+      mediatype: 'document',
+      mimetype: 'application/pdf',
+      fileName: 'recu-ab12cd34.pdf',
+      media: PDF.toString('base64'),
+      caption: 'Reçu',
+    });
+    // Message de service : la légende passe le contrôle de contenu + la fenêtre 24 h.
+    expect(c.checkMessageCompliance).toHaveBeenCalledWith('Reçu', 'service');
+    expect(c.checkWindowCompliance).toHaveBeenCalledWith(TO);
+    await flush();
+    expect(mockHistory.append).toHaveBeenCalledWith(TO, {
+      fromMe: true,
+      text: '[document recu-ab12cd34.pdf] Reçu',
+      type: 'document',
+    });
+  });
+
+  it('sans légende : pas de champ caption, le nom de fichier sert de contrôle', async () => {
+    await sender.sendDocument(TO, { data: PDF, fileName: 'recu.pdf', mimetype: 'application/pdf' });
+    expect(mockHttpPost.mock.calls[0][1]).not.toHaveProperty('caption');
+    expect(c.checkMessageCompliance).toHaveBeenCalledWith('recu.pdf', 'service');
+  });
+
+  it('hors fenêtre 24 h : bloqué (false), rien ne part', async () => {
+    c.checkWindowCompliance.mockResolvedValue({ status: 'OUT_WINDOW', remainingMs: 0, lastInboundAt: null });
+    await expect(
+      sender.sendDocument(TO, { data: PDF, fileName: 'recu.pdf', mimetype: 'application/pdf' }),
+    ).resolves.toBe(false);
+    expect(mockHttpPost).not.toHaveBeenCalled();
+  });
+
+  it('erreur Evolution non réessayable : propagée à l’appelant (qui décide du « au mieux »)', async () => {
+    mockHttpPost.mockRejectedValue(axiosError(400));
+    await expect(
+      sender.sendDocument(TO, { data: PDF, fileName: 'recu.pdf', mimetype: 'application/pdf' }),
+    ).rejects.toThrow('HTTP 400');
+  });
+});

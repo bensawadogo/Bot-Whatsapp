@@ -46,6 +46,17 @@ export async function getProductsByIds(ids: string[]): Promise<Product[]> {
   return rows.map(toProduct);
 }
 
+/**
+ * Noms des produits par identifiant, INACTIFS COMPRIS (reçus, historique :
+ * un produit retiré du catalogue après la commande garde son nom).
+ */
+export async function getProductNamesByIds(ids: string[]): Promise<Map<string, string>> {
+  const unique = [...new Set(ids)];
+  if (unique.length === 0) return new Map();
+  const rows = await prisma.product.findMany({ where: { id: { in: unique } }, select: { id: true, name: true } });
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
 /** Retourne tous les produits actifs, triés par catégorie puis nom. */
 export async function getAllProducts(): Promise<Product[]> {
   const rows = await prisma.product.findMany({
