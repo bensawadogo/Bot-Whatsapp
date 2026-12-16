@@ -20,7 +20,7 @@ import { authMiddleware } from '../../shared/auth.middleware';
 import { serializeProduct } from './catalog.serialize';
 import { isSafePublicHttpsUrl } from '../../shared/url.guard';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * imageUrl : URL HTTPS publique ou chaîne vide (pas encore de photo).

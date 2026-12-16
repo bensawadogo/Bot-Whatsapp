@@ -147,7 +147,7 @@ Ce fichier est le backlog de référence du projet AfriBot. Chaque tâche est su
 - [x] R8 Code mort `voice.availability.ts` supprimé (la feature notes vocales reste au backlog Phase 6).
 - [x] R7 Gros fichiers découpés (`payment.module` 526→280, `delivery.module` 524→116, `order.module` 503→63, `campaign.service` 450→39, `webhook.controller` 298→148) — refactoring pur, API inchangée.
 - [x] R9 Rétention : texte des messages effacé après `CONVERSATION_TEXT_RETENTION_DAYS` (défaut 90 j), opt-in conservé · R10 expiration configurable `ORDER_PENDING_EXPIRY_MINUTES` (défaut 60, min 15).
-- [x] R12 `.editorconfig`, `eol=lf` dans `.gitattributes`, hook `.githooks/pre-commit` (à activer : `npm run hooks:install`).
+- [x] R12 `.editorconfig`, `eol=lf` dans `.gitattributes`, hook `.githooks/pre-commit` (à activer : `pnpm run hooks:install`).
 - [x] Tests : parcours de commande complet (35) et envoi de campagnes (24) ; couverture 53,6 % → 65,9 %.
 - [x] R6 Statuts de messages des campagnes : `wamid` stocké à l'envoi (migration additive `20261121000000_campaign_contact_wamid`), `handleStatusWebhook` idempotent/monotone, événement Evolution `messages.update` traité après HMAC. **À confirmer sur un vrai événement Evolution** (format du payload et égalité `keyId` = identifiant renvoyé à l'envoi).
 - [x] Défauts corrigés grâce aux nouveaux tests : onboarding (`constructor`/`__proto__` acceptés comme heure), `phoneNumberId` non numérique inséré dans l'URL Graph, `updateConfig` renvoyait 500 si seul Redis tombait.
@@ -156,13 +156,13 @@ Ce fichier est le backlog de référence du projet AfriBot. Chaque tâche est su
 
 ### À faire (par priorité)
 
-- [ ] **R1 (P1, déploiement)** La config nginx est **validée sur un vrai nginx** (`npm run test:nginx` : syntaxe, 403 pour une IP inconnue, 200 pour une IP listée, routes publiques OK). **Avant déploiement** : ajouter votre IP dans `nginx/admin-allowlist.conf`, recharger nginx, vérifier que le callback Meta est bien `/evolution/webhook/meta`, puis tester la réception d'un message. `/chatwoot/` reste public. Derrière Cloudflare/un load balancer : configurer `real_ip`.
+- [ ] **R1 (P1, déploiement)** La config nginx est **validée sur un vrai nginx** (`pnpm run test:nginx` : syntaxe, 403 pour une IP inconnue, 200 pour une IP listée, routes publiques OK). **Avant déploiement** : ajouter votre IP dans `nginx/admin-allowlist.conf`, recharger nginx, vérifier que le callback Meta est bien `/evolution/webhook/meta`, puis tester la réception d'un message. `/chatwoot/` reste public. Derrière Cloudflare/un load balancer : configurer `real_ip`.
 - [ ] **R2 (P1)** Vérifier `.env` : `JWT_SECRET` long et aléatoire ; mot de passe admin dashboard = **hash bcrypt**. *À faire par le propriétaire.*
 - [x] **Migrations** : les 7 migrations s'appliquent sur un vrai PostgreSQL sans dérive avec `schema.prisma` ; la conversion `Float → Int` a été jouée sur des données existantes (arrondi au pair de PostgreSQL). *Reste à rejouer sur une copie de la base de production.*
-- [x] R11 Tests sur vraie base : `npm run test:db` (79 tests, PostgreSQL 16 + Redis 7 jetables) ; défaut `ensureDirectPayment` (concurrence) trouvé et corrigé ; R13 `zod` 4 migré, `npm audit` à 0.
+- [x] R11 Tests sur vraie base : `pnpm run test:db` (79 tests, PostgreSQL 16 + Redis 7 jetables) ; défaut `ensureDirectPayment` (concurrence) trouvé et corrigé ; R13 `zod` 4 migré, `npm audit` à 0.
 - [ ] **Après déploiement** : relever un vrai événement `messages.update` d'Evolution et vérifier que `wamid` et `keyId` coïncident (sinon les compteurs délivré/lu restent à 0).
 - [ ] R7 (P3) Fichiers restants > 400 lignes (`payment.service`, `meta.compliance`, `guided.onboarding`, `delivery.service`) : à découper seulement lors d'une modification.
-- [ ] R12 (P3) Activer le hook (`npm run hooks:install`) ; mettre à jour `.agents/dette-technique.md`.
+- [ ] R12 (P3) Activer le hook (`pnpm run hooks:install`) ; mettre à jour `.agents/dette-technique.md`.
 
 ## NOTES TECHNIQUES
 

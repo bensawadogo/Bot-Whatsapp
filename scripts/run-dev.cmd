@@ -4,4 +4,4 @@ REM Usage : scripts\run-dev.cmd [fichier-log]
 REM Ecrit stdout+stderr dans le fichier-log passe en argument (obligatoire pour
 REM une execution non interactive : sinon ts-node-dev reste attache au terminal).
 cd /d "%~dp0.."
-npm run dev > "%~1" 2>&1
+pnpm run dev > "%~1" 2>&1

@@ -1,6 +1,6 @@
 /**
  * Tests contre une VRAIE base (PostgreSQL + Redis jetables, docker-compose.test.yml).
- * Lancer : npm run test:db   (démarre les conteneurs, applique les migrations).
+ * Lancer : pnpm run test:db   (démarre les conteneurs, applique les migrations).
  * Séquentiel (maxWorkers 1) : les tests partagent la même base.
  */
 /** @type {import('jest').Config} */

@@ -6,7 +6,7 @@ module.exports = {
   setupFiles: ['<rootDir>/tests/setup.ts'],
   testMatch: ['**/tests/**/*.test.ts'],
   // Les worktrees d'agents (.kilo/) dupliquent le depot : ne jamais les executer
-  // tests/db : vraie base (npm run test:db), jamais dans `npm test`
+  // tests/db : vraie base (pnpm run test:db), jamais dans `pnpm test`
   testPathIgnorePatterns: ['/node_modules/', '/\\.kilo/', '/dist/', '/tests/db/'],
   modulePathIgnorePatterns: ['<rootDir>/\\.kilo/', '<rootDir>/dist/'],
   collectCoverageFrom: ['src/**/*.ts'],
@@ -17,6 +17,6 @@ module.exports = {
   clearMocks: true,
   // Certains tests importent toute l'application Express : 5 s (défaut) est trop juste sous charge
   testTimeout: 30000,
-  // Prisma/Redis sont mockes : parallelisme sur. Diagnostic : npx jest --detectOpenHandles --runInBand
+  // Prisma/Redis sont mockes : parallelisme sur. Diagnostic : pnpm exec jest --detectOpenHandles --runInBand
   maxWorkers: '50%',
 };

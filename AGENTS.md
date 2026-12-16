@@ -14,7 +14,7 @@
 | 1 | 🐞 **bug-hunter** | `.agents/bug-hunter.md` | Chasse les bugs runtime : crash, logique métier, race conditions, webhooks, sessions |
 | 2 | 🧹 **dette-technique** | `.agents/dette-technique.md` | Chasse la dette : TODO, `any`, `console.log`, encodage, Float vs Int FCFA, pagination mémoire, duplication |
 | 3 | 🛡️ **securite** | `.agents/securite.md` | Audit sécu : auth JWT, bcrypt, webhooks HMAC, injection, prix manipulables, secrets |
-| 4 | 🧪 **tests-qualite** | `.agents/tests-qualite.md` | Qualité : `npm run typecheck + lint + test`, coverage, tests de non-régression |
+| 4 | 🧪 **tests-qualite** | `.agents/tests-qualite.md` | Qualité : `pnpm run typecheck + lint + test`, coverage, tests de non-régression |
 | 5 | 🎯 **orchestrateur** | `.agents/orchestrateur.md` | Chef d'orchestre : ordonnance 1→2→3→4, fusionne rapports, met à jour `docs/TODO.md` |
 
 ## Comment les utiliser (Cline / Roo / Muse Spark)
@@ -45,5 +45,5 @@ Le fichier `.roomodes` à la racine déclare les 5 modes. Dans Roo Code : `... �
 - ❌ Jamais de prix venu du client : recalculer depuis la DB (`Product.price`).
 - ❌ Jamais `any`, jamais `console.log` dans `src/` (utiliser `logger` winston).
 - ❌ Jamais de broadcast sans opt-in + fenêtre 24h + template approuvé.
-- ✅ Toujours `npm run typecheck && npm run lint && npm test` avant de déclarer fini.
+- ✅ Toujours `pnpm run typecheck && pnpm run lint && pnpm test` avant de déclarer fini.
 - ✅ Toujours lire `docs/ARCHITECTURE.md` + `docs/CONFIGURATION.md` avant de toucher au code.

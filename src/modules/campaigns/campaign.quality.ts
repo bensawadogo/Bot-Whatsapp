@@ -51,8 +51,7 @@ async function fetchQualityRating(): Promise<QualityRating> {
  * Sans identifiants Meta (déploiement Evolution API seul) → GREEN conservateur ;
  * tout blocage observé pendant l'envoi (RÈGLE META 4) mettra la campagne en pause.
  */
-export async function checkQualityBeforeSend(merchantId: string): Promise<QualityCheck> {
-  void merchantId;
+export async function checkQualityBeforeSend(_merchantId: string): Promise<QualityCheck> {
   const rating = await fetchQualityRating();
 
   const tier = tierFromRating(rating);

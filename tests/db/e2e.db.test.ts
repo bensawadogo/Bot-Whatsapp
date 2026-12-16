@@ -4,7 +4,7 @@
  *
  * Seules les frontières HTTP externes sont simulées (Evolution API, CinetPay) :
  * on capture ce que le bot enverrait au client et on programme les réponses du
- * fournisseur de paiement. Voir jest.db.config.js (npm run test:db).
+ * fournisseur de paiement. Voir jest.db.config.js (pnpm run test:db).
  */
 jest.mock('axios', () => require('../integration/helpers/mocks').axiosModule);
 jest.mock('fedapay', () => require('../integration/helpers/mocks').fedapayModule);

@@ -38,9 +38,8 @@ export async function handleCustomerDeliveryFeedback(
 
   if (RECEIVED_KEYWORDS.includes(normalized)) {
     const delivery = await findLatestDeliveryForCustomer(phone);
-    logger.info(
-      `Client ${redactPhone(phone)} confirme la réception${delivery ? ` (commande ${shortRef(delivery.orderId)})` : ''}`,
-    );
+    const orderSuffix = delivery ? ' (commande ' + shortRef(delivery.orderId) + ')' : '';
+    logger.info(`Client ${redactPhone(phone)} confirme la réception${orderSuffix}`);
     await messageSender.sendText(
       phone,
       '🙏 Merci pour votre confirmation ! À très bientôt.\nTapez *catalogue* pour recommander.',
@@ -51,9 +50,8 @@ export async function handleCustomerDeliveryFeedback(
 
   if (PROBLEM_KEYWORDS.includes(normalized)) {
     const delivery = await findLatestDeliveryForCustomer(phone);
-    logger.warn(
-      `Problème signalé par ${redactPhone(phone)}${delivery ? ` sur la commande ${shortRef(delivery.orderId)}` : ''}`,
-    );
+    const orderSuffix = delivery ? ' sur la commande ' + shortRef(delivery.orderId) : '';
+    logger.warn(`Problème signalé par ${redactPhone(phone)}${orderSuffix}`);
     await messageSender.sendText(
       phone,
       '😔 Désolé pour ce désagrément. Un agent va vous contacter rapidement.\n' +

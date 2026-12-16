@@ -112,7 +112,7 @@ function findWholeTerm(folded: string, terms: readonly string[]): string | undef
 
 /** Raccourcisseur d'URL présent (comparaison sur l'HÔTE exact, pas sous-chaîne). */
 function findShortener(folded: string): string | undefined {
-  const hosts = folded.match(/(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}/g) ?? [];
+  const hosts = folded.match(/(?:https?:\/\/)?(?:[a-z0-9-]{1,63}\.){1,8}[a-z]{2,24}/g) ?? [];
   for (const raw of hosts) {
     const host = raw.replace(/^https?:\/\//, '').replace(/^www\./, '');
     const shortener = URL_SHORTENERS.find((domain) => host === domain || host.endsWith(`.${domain}`));

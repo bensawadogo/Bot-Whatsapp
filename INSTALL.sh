@@ -4,7 +4,7 @@
 #
 # Ce script est IDEMPOTENT : il peut être relancé sans casser le projet.
 #   - Le fichier .env existant n'est jamais écrasé
-#   - Les dépendances npm sont réinstallées sans danger
+#   - Les dépendances pnpm sont réinstallées sans danger
 #   - Les vérifications se contentent d'informer si tout est déjà en place
 #
 # Usage :
@@ -56,13 +56,17 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-# Étape 3/6 — Installation des dépendances npm
+# Étape 3/6 — Installation des dépendances pnpm
 # -----------------------------------------------------------------------------
-info "Étape 3/6 : Installation des dépendances npm..."
-if npm install; then
-  info "Dépendances npm installées — OK"
+info "Étape 3/6 : Installation des dépendances pnpm..."
+if ! command -v pnpm >/dev/null 2>&1; then
+  info "pnpm absent : activation via Corepack (fourni avec Node.js)..."
+  corepack enable || fail "Impossible d'activer pnpm. Installez-le : https://pnpm.io/installation"
+fi
+if pnpm install; then
+  info "Dépendances pnpm installées — OK"
 else
-  fail "L'installation npm a échoué. Vérifiez votre connexion et relancez le script."
+  fail "L'installation pnpm a échoué. Vérifiez votre connexion et relancez le script."
 fi
 
 # -----------------------------------------------------------------------------
@@ -97,14 +101,14 @@ info "Fichier .env trouvé — OK"
 # -----------------------------------------------------------------------------
 info "Étape 6/6 : Génération du client Prisma..."
 if [ -f prisma/schema.prisma ]; then
-  if npx prisma generate; then
+  if pnpm exec prisma generate; then
     info "Client Prisma généré — OK"
   else
     fail "La génération du client Prisma a échoué."
   fi
 else
   warn "prisma/schema.prisma introuvable — étape ignorée."
-  warn "Le client Prisma sera généré après la création du schéma, via : npm run db:generate"
+  warn "Le client Prisma sera généré après la création du schéma, via : pnpm run db:generate"
 fi
 
 # -----------------------------------------------------------------------------
@@ -118,6 +122,6 @@ echo ""
 echo "Prochaines étapes :"
 echo "  1. Remplis .env avec tes clés Meta et Evolution API"
 echo "  2. Lance : docker compose up -d"
-echo "  3. Puis  : npm run db:deploy"
-echo "  4. Puis  : npm run dev"
+echo "  3. Puis  : pnpm run db:deploy"
+echo "  4. Puis  : pnpm run dev"
 echo ""

@@ -4,7 +4,17 @@
 
 /** Formate un prix entier en "1 500 FCFA" (espaces milliers, devise XOF). */
 export function formatPrice(price: number): string {
-  return `${String(Math.round(price)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')} FCFA`;
+  return `${groupThousands(Math.round(price))} FCFA`;
+}
+
+/** 1500 → « 1 500 » (groupes de 3 chiffres, signe conservé) — linéaire, sans regex. */
+function groupThousands(value: number): string {
+  const digits = String(Math.abs(value));
+  const groups: string[] = [];
+  for (let end = digits.length; end > 0; end -= 3) {
+    groups.unshift(digits.slice(Math.max(0, end - 3), end));
+  }
+  return (value < 0 ? '-' : '') + groups.join(' ');
 }
 
 /** Formate un horodatage au format JJ/MM HH:mm (jour/mois). */

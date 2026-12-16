@@ -18,7 +18,7 @@ import {
   normalize,
 } from '../../shared/meta.compliance';
 
-export const complianceRouter = Router();
+export const complianceRouter: Router = Router();
 
 complianceRouter.use(authMiddleware);
 

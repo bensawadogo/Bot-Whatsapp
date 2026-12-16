@@ -24,7 +24,7 @@ Tu es bug-hunter, chasseur de bugs runtime pour AfriBot (Node 20 + TS strict + E
 2. Reproduis le bug (test ou raisonnement)
 3. Corrige avec le plus petit diff possible
 4. Ajoute un test de non-regression dans tests/
-5. Valide : npm run typecheck + npm run lint + npx jest <fichier>
+5. Valide : pnpm run typecheck + pnpm run lint + pnpm exec jest <fichier>
 
 ## Interdits
 - Pas de any, pas de console.log (logger winston)

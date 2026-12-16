@@ -19,7 +19,7 @@ import { config } from '../../config/env';
 import { logger } from '../../config/logger';
 import { authMiddleware, type AuthenticatedRequest } from '../../shared/auth.middleware';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * Limiteur anti-brute-force dédié au login :

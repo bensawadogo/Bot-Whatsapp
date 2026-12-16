@@ -84,6 +84,55 @@ export interface MerchantConfigUpdate {
   waAccessToken?: string | null | undefined;
 }
 
+/** Champs de MerchantConfigUpdate copiés tels quels en base. */
+const PASSTHROUGH_FIELDS = [
+  'businessDescription',
+  'logoUrl',
+  'openHour',
+  'closeHour',
+  'timezone',
+  'welcomeMessage',
+  'closedMessage',
+  'thankYouMessage',
+  'paymentMode',
+  'waveNumber',
+  'orangeNumber',
+  'moovNumber',
+  'pawaPayToken',
+  'deliveryEnabled',
+  'deliveryFee',
+  'codEnabled',
+  'defaultLanguage',
+  'notifyMerchantOrders',
+  'merchantNotifPhone',
+  'waPhoneNumberId',
+  'waAccessToken',
+] as const satisfies readonly (keyof MerchantConfigUpdate)[];
+
+/** Champs tableaux stockés en TEXT (JSON). */
+const JSON_FIELDS = ['closedDays', 'deliveryZones', 'supportedLanguages'] as const satisfies readonly (keyof MerchantConfigUpdate)[];
+
+type PassthroughField = (typeof PASSTHROUGH_FIELDS)[number];
+type JsonField = (typeof JSON_FIELDS)[number];
+
+/** Données d'upsert : seuls les champs fournis (≠ undefined) sont écrits. */
+type MerchantConfigData = { [K in PassthroughField]?: Exclude<MerchantConfigUpdate[K], undefined> } & {
+  [K in JsonField]?: string;
+} & { businessName?: string };
+
+/** Construit la mise à jour partielle (upsert) à partir de la saisie validée. */
+function buildUpdateData(input: MerchantConfigUpdate): MerchantConfigData {
+  const data: Record<string, unknown> = {};
+  if (input.businessName !== undefined) data.businessName = input.businessName.trim();
+  for (const field of PASSTHROUGH_FIELDS) {
+    if (input[field] !== undefined) data[field] = input[field];
+  }
+  for (const field of JSON_FIELDS) {
+    if (input[field] !== undefined) data[field] = JSON.stringify(input[field]);
+  }
+  return data as MerchantConfigData;
+}
+
 /** Parse un tableau JSON stocké en TEXT, avec repli sûr. */
 function parseJsonArray<T>(raw: string | null | undefined, fallback: T[]): T[] {
   if (!raw) return fallback;
@@ -245,35 +294,7 @@ export class ConfigService {
     await ensureMerchant();
     const current = await this.getConfig(merchantId);
 
-    const data = {
-      ...(input.businessName !== undefined && { businessName: input.businessName.trim() }),
-      ...(input.businessDescription !== undefined && { businessDescription: input.businessDescription }),
-      ...(input.logoUrl !== undefined && { logoUrl: input.logoUrl }),
-      ...(input.openHour !== undefined && { openHour: input.openHour }),
-      ...(input.closeHour !== undefined && { closeHour: input.closeHour }),
-      ...(input.timezone !== undefined && { timezone: input.timezone }),
-      ...(input.closedDays !== undefined && { closedDays: JSON.stringify(input.closedDays) }),
-      ...(input.welcomeMessage !== undefined && { welcomeMessage: input.welcomeMessage }),
-      ...(input.closedMessage !== undefined && { closedMessage: input.closedMessage }),
-      ...(input.thankYouMessage !== undefined && { thankYouMessage: input.thankYouMessage }),
-      ...(input.paymentMode !== undefined && { paymentMode: input.paymentMode }),
-      ...(input.waveNumber !== undefined && { waveNumber: input.waveNumber }),
-      ...(input.orangeNumber !== undefined && { orangeNumber: input.orangeNumber }),
-      ...(input.moovNumber !== undefined && { moovNumber: input.moovNumber }),
-      ...(input.pawaPayToken !== undefined && { pawaPayToken: input.pawaPayToken }),
-      ...(input.deliveryEnabled !== undefined && { deliveryEnabled: input.deliveryEnabled }),
-      ...(input.deliveryZones !== undefined && { deliveryZones: JSON.stringify(input.deliveryZones) }),
-      ...(input.deliveryFee !== undefined && { deliveryFee: input.deliveryFee }),
-      ...(input.codEnabled !== undefined && { codEnabled: input.codEnabled }),
-      ...(input.defaultLanguage !== undefined && { defaultLanguage: input.defaultLanguage }),
-      ...(input.supportedLanguages !== undefined && {
-        supportedLanguages: JSON.stringify(input.supportedLanguages),
-      }),
-      ...(input.notifyMerchantOrders !== undefined && { notifyMerchantOrders: input.notifyMerchantOrders }),
-      ...(input.merchantNotifPhone !== undefined && { merchantNotifPhone: input.merchantNotifPhone }),
-      ...(input.waPhoneNumberId !== undefined && { waPhoneNumberId: input.waPhoneNumberId }),
-      ...(input.waAccessToken !== undefined && { waAccessToken: input.waAccessToken }),
-    };
+    const data = buildUpdateData(input);
 
     const row = await prisma.merchantConfig.upsert({
       where: { merchantId },

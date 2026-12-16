@@ -12,7 +12,7 @@ import { deliveryModule } from '../../modules/delivery/delivery.module';
 import * as deliveryService from '../../modules/delivery/delivery.service';
 import { DeliveryStatus } from '../../modules/delivery/delivery.types';
 
-export const deliveryRouter = Router();
+export const deliveryRouter: Router = Router();
 
 deliveryRouter.use(authMiddleware);
 

@@ -109,11 +109,11 @@ $sqlFile        = Join-Path $Tmp 'create-db.sql'
 Set-Content -Path $sqlFile -Value "CREATE DATABASE `"$PgDatabase`";" -Encoding ASCII
 
 Write-Host '  creation de la base si absente...' -ForegroundColor DarkGray
-# npx doit tourner depuis la racine du projet pour resoudre le prisma local
+# pnpm exec doit tourner depuis la racine du projet pour resoudre le prisma local
 Push-Location (Split-Path $PSScriptRoot -Parent)
 try {
     # Echec silencieux si la base existe deja (42P04 duplicate_database)
-    $dbOut = & npx --no-install prisma db execute --url $MaintenanceUrl --file $sqlFile 2>&1 | Out-String
+    $dbOut = & pnpm exec prisma db execute --url $MaintenanceUrl --file $sqlFile 2>&1 | Out-String
     $dbCode = $LASTEXITCODE
 } finally {
     Pop-Location
@@ -130,8 +130,8 @@ if ($dbCode -eq 0) {
 Write-Host ''
 Write-Host 'Termine. Etape suivante :' -ForegroundColor Cyan
 Write-Host '  cd c:\BOT-WHATSAPP' -ForegroundColor White
-Write-Host '  npx prisma migrate deploy' -ForegroundColor White
-Write-Host '  npm run dev' -ForegroundColor White
+Write-Host '  pnpm exec prisma migrate deploy' -ForegroundColor White
+Write-Host '  pnpm run dev' -ForegroundColor White
 Write-Host ''
 Write-Host 'URL de connexion a mettre dans .env :' -ForegroundColor DarkGray
 Write-Host "  DATABASE_URL=$TargetUrl" -ForegroundColor DarkGray
