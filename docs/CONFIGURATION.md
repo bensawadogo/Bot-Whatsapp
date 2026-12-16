@@ -124,6 +124,14 @@ Guide étape par étape :
 | `FEDAPAY_PUBLIC_KEY` | `pk_live_xxx` | Clé publique FedaPay |
 | `FEDAPAY_ENVIRONMENT` | `live` | Environnement d'appel (`sandbox` ou `live`) |
 
+### Reçus de paiement
+
+| Variable | Exemple | Description |
+|---|---|---|
+| `RECEIPT_PDF_ENABLED` | `true` | `true` (défaut) : après un paiement confirmé (webhook CinetPay / FedaPay / PawaPay), un reçu PDF est envoyé au client en document WhatsApp **en plus** du reçu texte. `false` : reçu texte seul. Valeurs acceptées : `true`, `false`, `1`, `0`. |
+
+Le reçu PDF est généré sans dépendance (polices standard PDF, aucune image) : environ 2 à 3 Ko pour un panier courant, toujours sous 50 Ko. L'envoi est fait **au mieux** : un échec (Evolution indisponible, fenêtre 24 h fermée…) est journalisé et ne bloque jamais la confirmation du paiement. Le drapeau ne concerne que l'envoi WhatsApp : le dashboard peut toujours télécharger le reçu d'une commande payée via `GET /api/orders/:id/receipt.pdf` (JWT requis, 404 si la commande n'est pas payée).
+
 ## Section 6 — Chatwoot (Support Humain)
 
 | Variable | Exemple | Description |

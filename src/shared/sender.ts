@@ -84,6 +84,16 @@ export interface SendOutcome {
   messageId?: string | undefined;
 }
 
+/** Document joint à envoyer (contenu binaire, transmis en base64). */
+export interface OutgoingDocument {
+  data: Buffer;
+  /** Nom affiché dans WhatsApp (ex : « recu-ab12cd34.pdf »). */
+  fileName: string;
+  /** Type MIME (ex : « application/pdf »). */
+  mimetype: string;
+  caption?: string | undefined;
+}
+
 /** Longueur maximale d'un identifiant de message accepté (garde-fou sur la réponse). */
 const MAX_MESSAGE_ID_LENGTH = 255;
 
@@ -325,6 +335,28 @@ export class MessageSender {
       ...(caption !== undefined && { caption }),
     });
     this.recordInBackground(to, caption ?? imageUrl, "image");
+  }
+
+  /**
+   * Document joint (ex : reçu PDF), envoyé en base64 via
+   * `POST /message/sendMedia/{instance}` (mediatype « document ») : aucun
+   * hébergement de fichier nécessaire. Message de SERVICE : opt-in, contrôle
+   * de la légende et fenêtre 24 h appliqués comme pour un texte.
+   * @returns true si parti, false si bloqué par un garde-fou Meta.
+   */
+  async sendDocument(to: string, document: OutgoingDocument): Promise<boolean> {
+    const label = document.caption ?? document.fileName;
+    if (!(await this.isSendAllowed(to, label, "service"))) return false;
+    await this.postWithRetry(`/message/sendMedia/${config.evolution.instanceName}`, {
+      number: to,
+      mediatype: "document",
+      mimetype: document.mimetype,
+      fileName: document.fileName,
+      media: document.data.toString("base64"),
+      ...(document.caption !== undefined && { caption: document.caption }),
+    });
+    this.recordInBackground(to, `[document ${document.fileName}] ${document.caption ?? ""}`.trim(), "document");
+    return true;
   }
 
   /** Liste de produits (données catalogue). */

@@ -9,12 +9,24 @@ import { config } from '../src/config/env';
 
 import * as orderService from '../src/modules/orders/order.service';
 import { OrderStatus, PaymentMethod, type Order } from '../src/modules/orders/order.types';
+import { getReceiptPdfForOrder } from '../src/modules/payments/receipt.service';
 import { ordersRouter } from '../src/routes/api/orders.routes';
 
 jest.mock('../src/modules/orders/order.service', () => ({
   listOrders: jest.fn(),
   getOrderById: jest.fn(),
 }));
+
+// Silence le logger (la route 500 journalise l'erreur).
+jest.mock('../src/config/logger', () => ({
+  logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+}));
+jest.mock('../src/modules/payments/receipt.service', () => ({
+  RECEIPT_MIME_TYPE: 'application/pdf',
+  getReceiptPdfForOrder: jest.fn(),
+}));
+
+const receiptMock = getReceiptPdfForOrder as jest.MockedFunction<typeof getReceiptPdfForOrder>;
 
 const app = express();
 app.use('/api', ordersRouter);
@@ -113,5 +125,53 @@ describe('Sécurité — /api/orders exige le JWT dashboard', () => {
   it('GET /api/orders/:id sans token → 401', async () => {
     await request(app).get('/api/orders/order-abc-123').expect(401);
     expect(orderService.getOrderById).not.toHaveBeenCalled();
+  });
+});
+
+describe('GET /api/orders/:id/receipt.pdf', () => {
+  const PDF = Buffer.from('%PDF-1.4\n%%EOF\n', 'ascii');
+
+  it('commande payée → PDF en pièce jointe, jamais en cache partagé', async () => {
+    receiptMock.mockResolvedValue({ fileName: 'recu-order-ab.pdf', data: PDF });
+    const res = await request(app)
+      .get('/api/orders/order-abc-123/receipt.pdf')
+      .set(AUTH)
+      .buffer(true)
+      .parse((response, callback) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (c: Buffer) => chunks.push(c));
+        response.on('end', () => callback(null, Buffer.concat(chunks)));
+      })
+      .expect(200);
+    expect(receiptMock).toHaveBeenCalledWith('order-abc-123');
+    expect(res.headers['content-type']).toBe('application/pdf');
+    expect(res.headers['content-disposition']).toBe('attachment; filename="recu-order-ab.pdf"');
+    expect(res.headers['cache-control']).toBe('private, no-store');
+    expect((res.body as Buffer).equals(PDF)).toBe(true);
+  });
+
+  it('commande introuvable ou non payée → 404', async () => {
+    receiptMock.mockResolvedValue(null);
+    const res = await request(app).get('/api/orders/nope/receipt.pdf').set(AUTH).expect(404);
+    expect(res.body.error).toContain('non payée');
+  });
+
+  it('erreur interne → 500 sans détail', async () => {
+    receiptMock.mockRejectedValue(new Error('db down'));
+    const res = await request(app).get('/api/orders/order-abc-123/receipt.pdf').set(AUTH).expect(500);
+    expect(res.body).toEqual({ error: 'Erreur interne' });
+  });
+
+  it('sans token → 401, aucun reçu généré (données client)', async () => {
+    await request(app).get('/api/orders/order-abc-123/receipt.pdf').expect(401);
+    expect(receiptMock).not.toHaveBeenCalled();
+  });
+
+  it('token invalide → 401', async () => {
+    await request(app)
+      .get('/api/orders/order-abc-123/receipt.pdf')
+      .set({ Authorization: 'Bearer pas-un-jwt' })
+      .expect(401);
+    expect(receiptMock).not.toHaveBeenCalled();
   });
 });

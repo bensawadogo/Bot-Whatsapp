@@ -13,6 +13,7 @@ import {
   getAllProducts,
   getProductById,
   getProductByName,
+  getProductNamesByIds,
   getProductsByIds,
   listProductsPaginated,
   prismaErrorMessage,
@@ -273,5 +274,27 @@ describe('prismaErrorMessage', () => {
     expect(prismaErrorMessage(prismaError('P2025'), 'fallback')).toBe('Produit introuvable.');
     expect(prismaErrorMessage(new Error('autre'), 'fallback')).toBe('fallback');
     expect(prismaErrorMessage({ code: 'P2002' }, 'fallback')).toBe('fallback');
+  });
+});
+
+describe('getProductNamesByIds (reçus)', () => {
+  it('liste vide → aucune requête', async () => {
+    productDb.findMany.mockClear();
+    await expect(getProductNamesByIds([])).resolves.toEqual(new Map());
+    expect(productDb.findMany).not.toHaveBeenCalled();
+  });
+
+  it('dédoublonne les ids et inclut les produits INACTIFS (nom figé sur le reçu)', async () => {
+    productDb.findMany.mockResolvedValue([
+      { id: 'p1', name: 'Riz' },
+      { id: 'p2', name: 'Huile (retirée)' },
+    ]);
+    const names = await getProductNamesByIds(['p1', 'p2', 'p1']);
+    expect(productDb.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ['p1', 'p2'] } },
+      select: { id: true, name: true },
+    });
+    expect(names.get('p2')).toBe('Huile (retirée)');
+    expect(names.size).toBe(2);
   });
 });

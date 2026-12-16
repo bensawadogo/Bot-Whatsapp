@@ -84,8 +84,16 @@ describe('callback du fournisseur', () => {
 
     expect(fakeDb.find('order', { id: orderId })?.status).toBe('PAID');
     expect(fakeDb.find('payment', { transactionId: txId })?.status).toBe('SUCCESS');
-    expect(alice.last()).toContain('Paiement confirmé');
-    expect(alice.last()).toContain('PAYÉE');
+    // Reçu TEXTE (lisible en 2G) puis, en dernier, le reçu PDF en document.
+    const [receipt, pdfCaption] = alice.all().slice(-2);
+    expect(receipt).toContain('Paiement confirmé');
+    expect(receipt).toContain('PAYÉE');
+    expect(pdfCaption).toContain(`Reçu PDF — Commande #${orderId.slice(0, 8)}`);
+    const pdfDoc = http.sent.filter((m) => m.to === ALICE).at(-1)?.payload ?? {};
+    expect(pdfDoc).toMatchObject({ mediatype: 'document', mimetype: 'application/pdf' });
+    const pdf = Buffer.from(String(pdfDoc.media), 'base64').toString('latin1');
+    expect(pdf.startsWith('%PDF-')).toBe(true);
+    expect(pdf).toContain('5 000 FCFA');
     expect(http.textsTo(MERCHANT).join('\n')).toContain('Paiement reçu');
     expect(sessionOf(ALICE).state).toBe('COMPLETED');
     // Le fournisseur a bien été re-interrogé (jamais confiance au webhook seul)

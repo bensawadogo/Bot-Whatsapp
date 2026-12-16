@@ -42,6 +42,7 @@ AfriBot est un bot WhatsApp fonctionnant à 100 % sur la **Cloud API Meta offici
 - ✅ Réponse automatique catalogue (prix, stock, photos) + recherche par mot-clé, images compressées (< 100 Ko, optimisation 2G/3G via sharp)
 - ✅ Prise de commande conversationnelle (machine à états, panier complet, commande cash à la livraison COD)
 - ✅ Paiement Mobile Money : CinetPay et FedaPay (liens + webhooks re-vérifiés, reçu texte, notification commerçant), virement direct Wave / Orange Money / Moov (validation humaine), agrégateur PawaPay (repli automatique si non configuré)
+- ✅ Reçus de paiement PDF : envoyés en document WhatsApp en plus du reçu texte (2 à 3 Ko, polices standard, sans dépendance), téléchargeables depuis le dashboard (`GET /api/orders/:id/receipt.pdf`) — désactivables avec `RECEIPT_PDF_ENABLED=false`
 - ✅ Remboursements (service + API dashboard ; l'appel fournisseur reste manuel dans le back-office marchand)
 - ✅ Escalade vers un agent humain via Chatwoot (3 tentatives, mots-clés « humain » / « aide », reprise de main agent → bot)
 - ✅ Livraisons par livreurs (notification WhatsApp, assignation, preuve photo, montant COD collecté) — flux « LIVRÉ <orderId> »
@@ -57,7 +58,6 @@ AfriBot est un bot WhatsApp fonctionnant à 100 % sur la **Cloud API Meta offici
 - 🔜 Automatisations n8n (rapports journalier/hebdo, alertes stock bas, relances 24 h, broadcasts opt-in) — le service est dans la stack, les workflows restent à créer
 - 🔜 Fallback SMS si WhatsApp non lu, messages ultra-légers auto-adaptés aux réseaux 2G, mode hors-ligne partiel
 - 🔜 Mode SaaS multi-clients (le projet est **mono-commerçant** par déploiement)
-- 🔜 Rendu PDF des reçus de paiement
 
 ## Prérequis
 

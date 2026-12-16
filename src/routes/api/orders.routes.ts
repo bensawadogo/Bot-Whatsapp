@@ -3,6 +3,7 @@
  *
  *   GET /api/orders        → liste paginée (?page=&limit=&status=&phone=)
  *   GET /api/orders/:id    → détail d'une commande (avec lignes)
+ *   GET /api/orders/:id/receipt.pdf → reçu PDF d'une commande payée (404 sinon)
  *
  * Protégé par le JWT dashboard (authMiddleware, route par route : ce routeur
  * est monté sur /api). Lecture seule : les mutations passent par le bot (COD à la
@@ -13,6 +14,7 @@ import { Router, type Request, type Response } from 'express';
 
 import { logger } from '../../config/logger';
 import * as orderService from '../../modules/orders/order.service';
+import { RECEIPT_MIME_TYPE, getReceiptPdfForOrder } from '../../modules/payments/receipt.service';
 import { OrderStatus, type Order } from '../../modules/orders/order.types';
 import { authMiddleware } from '../../shared/auth.middleware';
 import { formatPrice } from '../../shared/format';
@@ -117,6 +119,34 @@ router.get('/orders/:id', authMiddleware, async (req: Request, res: Response): P
     res.json({ order: serializeOrder(order) });
   } catch (err) {
     logger.error(`[api/orders] getById ${id} : ${String(err)}`);
+    res.status(500).json({ error: 'Erreur interne' });
+  }
+});
+
+/**
+ * GET /api/orders/:id/receipt.pdf — reçu PDF d'une commande payée
+ * (PAID / DELIVERED avec paiement SUCCESS). 404 si introuvable ou non payée.
+ */
+router.get('/orders/:id/receipt.pdf', authMiddleware, async (req: Request, res: Response): Promise<void> => {
+  const id = req.params.id;
+  if (typeof id !== 'string' || id.length === 0) {
+    res.status(400).json({ error: 'Identifiant commande manquant.' });
+    return;
+  }
+
+  try {
+    const receipt = await getReceiptPdfForOrder(id);
+    if (!receipt) {
+      res.status(404).json({ error: 'Reçu introuvable : commande inexistante ou non payée.' });
+      return;
+    }
+    res.setHeader('Content-Type', RECEIPT_MIME_TYPE);
+    res.setHeader('Content-Disposition', `attachment; filename="${receipt.fileName}"`);
+    // Données client (montants, transaction) : jamais en cache partagé.
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(receipt.data);
+  } catch (err) {
+    logger.error(`[api/orders] receipt ${id} : ${String(err)}`);
     res.status(500).json({ error: 'Erreur interne' });
   }
 });

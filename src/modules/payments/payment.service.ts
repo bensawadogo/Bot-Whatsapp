@@ -18,6 +18,7 @@ export {
   findPaymentByTransactionId,
   findPendingByOrder,
   hasSuccessfulPayment,
+  findSuccessfulPaymentForOrder,
   markSuccessIfPending,
   markFailedIfPending,
   failPendingForOrder,
